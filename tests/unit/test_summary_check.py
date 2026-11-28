@@ -24,7 +24,8 @@ def test_conditions_come_from_spec():
     assert "5 members" in joined and "0.2 SOL" in joined
 
 
-def test_llm_judge_skipped_without_key():
+def test_llm_judge_skipped_without_key(monkeypatch):
+    monkeypatch.setattr(sc.config, "GROQ_API_KEY", "")
     assert asyncio.run(sc.llm_check(SPEC, SPEC.summary())) is None
 
 
