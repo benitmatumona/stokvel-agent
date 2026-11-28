@@ -27,6 +27,7 @@ class AgentSession(BaseModel):
     )
     explicit_approval: bool = False
     tests_passed: bool = False
+    tests_rules_hash: str | None = None
     test_report: dict | None = None
     deployment: dict | None = None
 
@@ -37,5 +38,6 @@ class AgentSession(BaseModel):
             and self.deployment is None
             and self.explicit_approval
             and self.tests_passed
+            and self.tests_rules_hash == self.spec.rules_hash()
             and self.spec.is_complete
         )

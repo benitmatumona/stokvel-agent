@@ -20,12 +20,16 @@ Return only JSON with these fields:
 {
   "group_name": null,
   "contribution_lamports": null,
+  "contribution_zar_cents": null,
   "max_members": null
 }
 
 Rules:
-- Convert SOL to lamports.
+- Convert SOL contributions to lamports.
 - 1 SOL = 1,000,000,000 lamports.
+- Convert South African rand (R or ZAR) contributions to cents.
+- 1 rand = 100 cents. For example, R500 = 50000 cents.
+- Never put a rand amount into contribution_lamports.
 - Never invent missing information.
 - max_members must be between 2 and 20.
 """
@@ -83,6 +87,21 @@ def fallback_extract(message: str, current: GroupSpec) -> GroupSpec:
         if count is not None:
             updates["max_members"] = count
 
+    # Explicit South African rand amounts are stored as integer cents.
+    zar_match = re.search(
+        r"\bR\s*(\d[\d,]*(?:\.\d{1,2})?)\b|"
+        r"\b(\d[\d,]*(?:\.\d{1,2})?)\s*(?:ZAR|rands?)\b",
+        message,
+        re.IGNORECASE,
+    )
+    if zar_match:
+        raw_amount = next(
+            value for value in zar_match.groups() if value is not None
+        )
+        cents = Decimal(raw_amount.replace(",", "")) * Decimal("100")
+        if cents == cents.to_integral_value():
+            updates["contribution_zar_cents"] = int(cents)
+
     contribution_match = re.search(
         r"(?<![\w.])(-?\d+(?:\.\d+)?)\s*SOL\b",
         message,
@@ -90,8 +109,9 @@ def fallback_extract(message: str, current: GroupSpec) -> GroupSpec:
     )
     amount = contribution_match.group(1) if contribution_match else None
 
-    if amount is None:
+    if amount is None and not zar_match:
         # Spoken amounts often omit the unit: "each contributing 0.01".
+        # Do not reinterpret an explicitly detected rand amount as SOL.
         loose = re.search(
             r"(?:each|per\s+(?:member|person)|contribut\w*|pay\w*|put(?:ting)?\s+in|deposit\w*)"
             r"\D{0,25}?(?<![\w.])(\d+(?:\.\d+)?)(?!\s*(?:members?|people|persons?|friends)\b)",
@@ -116,6 +136,8 @@ def fallback_extract(message: str, current: GroupSpec) -> GroupSpec:
         is_structured_update = bool(
             re.search(
                 r"\b\d+\s+members?\b|\b" + _NUM + r"\s+" + _PEOPLE + r"\b|"
+                r"\bR\s*\d[\d,]*(?:\.\d{1,2})?\b|"
+                r"\b\d[\d,]*(?:\.\d{1,2})?\s*(?:ZAR|rands?)\b|"
                 r"(?<![\w.])-?\d+(?:\.\d+)?\s*SOL\b|"
                 r"\bhalf\s+a\s+SOL\b",
                 message,
@@ -226,6 +248,7 @@ async def extract_group_spec(
         allowed_fields = {
             "group_name",
             "contribution_lamports",
+            "contribution_zar_cents",
             "max_members",
         }
 
@@ -235,11 +258,20 @@ async def extract_group_spec(
             if key in allowed_fields and value is not None
         }
 
-        # Validate Groq's extracted information.
-        return GroupSpec.model_validate({
-            **current.model_dump(),
-            **updates,
-        })
+        # Recover fields Groq omitted using deterministic local extraction.
+        # Groq's non-null values take precedence over the fallback.
+        fallback = fallback_extract(message, current)
+        merged = current.model_dump()
+
+        for field in allowed_fields:
+            fallback_value = getattr(fallback, field)
+            if fallback_value is not None:
+                merged[field] = fallback_value
+
+        merged.update(updates)
+
+        # Validate the combined information.
+        return GroupSpec.model_validate(merged)
 
     except (
         httpx.HTTPError,

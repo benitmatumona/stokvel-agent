@@ -10,6 +10,9 @@ class GroupSpec(BaseModel):
     group_id: str = Field(default_factory=lambda: uuid4().hex[:12])
     group_name: str | None = None
     contribution_lamports: int | None = None
+    contribution_zar_cents: int | None = None
+    zar_per_sol: str | None = None
+    exchange_rate_timestamp: int | None = None
     max_members: int | None = None
     currency: Literal["SOL"] = "SOL"
     payout_order: Literal["fixed"] = "fixed"
@@ -19,6 +22,25 @@ class GroupSpec(BaseModel):
         if self.contribution_lamports is not None:
             if self.contribution_lamports <= 0:
                 raise ValueError("Contribution must be greater than zero")
+
+        if self.contribution_zar_cents is not None:
+            if self.contribution_zar_cents <= 0:
+                raise ValueError("Rand contribution must be greater than zero")
+
+        if self.zar_per_sol is not None:
+            from decimal import Decimal, InvalidOperation
+
+            try:
+                rate = Decimal(self.zar_per_sol)
+            except (InvalidOperation, TypeError):
+                raise ValueError("Exchange rate must be a valid decimal")
+
+            if not rate.is_finite() or rate <= 0:
+                raise ValueError("Exchange rate must be greater than zero")
+
+        if self.exchange_rate_timestamp is not None:
+            if self.exchange_rate_timestamp <= 0:
+                raise ValueError("Exchange rate timestamp must be positive")
 
         if self.max_members is not None:
             if not 2 <= self.max_members <= 20:
@@ -38,6 +60,9 @@ class GroupSpec(BaseModel):
         rules = {
             "group_id": self.group_id,
             "contribution_lamports": self.contribution_lamports,
+            "contribution_zar_cents": self.contribution_zar_cents,
+            "zar_per_sol": self.zar_per_sol,
+            "exchange_rate_timestamp": self.exchange_rate_timestamp,
             "max_members": self.max_members,
             "currency": self.currency,
             "payout_order": self.payout_order,

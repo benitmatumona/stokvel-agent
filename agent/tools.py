@@ -45,6 +45,9 @@ def run_attack_tests(session: AgentSession) -> dict:
 
     session.test_report = report
     session.tests_passed = report["passed"]
+    session.tests_rules_hash = (
+        session.spec.rules_hash() if report["passed"] else None
+    )
     return report
 
 
