@@ -64,6 +64,13 @@ async def test_agent_requires_explicit_approval():
     assert approved["state"] == "approved"
     assert approved["can_deploy"] is False
 
+    history = SESSIONS[first["session_id"]].conversation_history
+    assert len(history) == 4
+    assert history[-2].role == "user"
+    assert history[-2].content == "approve"
+    assert history[-1].role == "assistant"
+    assert history[-1].content == approved["reply"]
+
 
 @pytest.mark.anyio
 async def test_agent_can_reject_configuration():
@@ -77,6 +84,13 @@ async def test_agent_can_reject_configuration():
     )
 
     assert rejected["state"] == "drafting"
+
+    history = SESSIONS[first["session_id"]].conversation_history
+    assert len(history) == 4
+    assert history[-2].role == "user"
+    assert history[-2].content == "no"
+    assert history[-1].role == "assistant"
+    assert history[-1].content == rejected["reply"]
 
 
 @pytest.mark.anyio
@@ -111,6 +125,11 @@ async def test_approved_configuration_cannot_be_modified():
     assert follow_up["state"] == "approved"
     assert follow_up["group_spec"]["max_members"] == 10
     assert follow_up["group_spec"]["contribution_lamports"] == 500_000_000
+
+    history = SESSIONS[session_id].conversation_history
+    assert len(history) == 6
+    assert history[-2].content == "Actually make it 12 members"
+    assert history[-1].content == follow_up["reply"]
 
 
 @pytest.mark.anyio

@@ -8,6 +8,7 @@ def no_real_llm_calls(monkeypatch):
     Tests that need a key set one themselves with monkeypatch.
     """
     monkeypatch.setattr("agent.llm.GROQ_API_KEY", None)
+    monkeypatch.setattr("agent.intent_classifier.GROQ_API_KEY", None)
 
 
 @pytest.fixture(autouse=True)

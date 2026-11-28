@@ -1,4 +1,5 @@
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -12,10 +13,18 @@ class SessionState(str, Enum):
     DEPLOYED = "deployed"
 
 
+class ConversationMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
 class AgentSession(BaseModel):
     session_id: str
     state: SessionState = SessionState.DRAFTING
     spec: GroupSpec = Field(default_factory=GroupSpec)
+    conversation_history: list[ConversationMessage] = Field(
+        default_factory=list
+    )
     explicit_approval: bool = False
     tests_passed: bool = False
     test_report: dict | None = None

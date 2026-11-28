@@ -57,3 +57,35 @@ def test_disabled_without_config(monkeypatch):
     monkeypatch.setattr(store.httpx, "get", fail)
     store.save_session(AgentSession(session_id="c1"))
     assert store.get_session("c1") is not None
+
+
+def test_conversation_history_survives_restart(monkeypatch):
+    db = FakeDB()
+    monkeypatch.setattr(store.httpx, "post", db.post)
+    monkeypatch.setattr(store.httpx, "get", db.get)
+
+    session = AgentSession(
+        session_id="history-round-trip",
+        conversation_history=[
+            {"role": "user", "content": "I want to create a stokvel."},
+            {"role": "assistant", "content": "What should we call it?"},
+        ],
+    )
+
+    store.save_session(session)
+
+    # Simulate a server restart by clearing the in-memory cache.
+    store.SESSIONS.clear()
+
+    loaded = store.get_session("history-round-trip")
+
+    assert loaded is not None
+    assert len(loaded.conversation_history) == 2
+    assert loaded.conversation_history[0].role == "user"
+    assert loaded.conversation_history[0].content == (
+        "I want to create a stokvel."
+    )
+    assert loaded.conversation_history[1].role == "assistant"
+    assert loaded.conversation_history[1].content == (
+        "What should we call it?"
+    )
