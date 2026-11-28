@@ -54,6 +54,13 @@ CHATTER = {
 }
 
 
+_WORDS = "|".join(sorted((re.escape(w) for w in NUMBER_WORDS), key=len, reverse=True))
+_OTHER_CURRENCY = re.compile(
+    r"\$|\b(?:usd|us|dollars?|bucks|euros?|eur|pounds?|gbp|rands?|zar)\b",
+    re.IGNORECASE,
+)
+
+
 def _to_int(token: str) -> int | None:
     token = token.lower()
     return int(token) if token.isdigit() else NUMBER_WORDS.get(token)
@@ -131,6 +138,34 @@ def fallback_extract(message: str, current: GroupSpec) -> GroupSpec:
     if re.search(r"\bhalf\s+a\s+SOL\b", message, re.IGNORECASE):
         updates["contribution_lamports"] = 500_000_000
 
+    # Answers to the question just asked are often a bare number:
+    # "seven", "seven, let's say seven", "0.5". Once the name is known, a single
+    # number means the next missing detail. Amounts in other currencies are not
+    # guessed as SOL.
+    if (
+        current.group_name is not None
+        and "max_members" not in updates
+        and "contribution_lamports" not in updates
+        and "contribution_zar_cents" not in updates
+        and not _OTHER_CURRENCY.search(message)
+    ):
+        numbers = {
+            m.group(0).lower()
+            for m in re.finditer(r"(?<![\w.])(?:\d+(?:\.\d+)?|" + _WORDS + r")(?![\w.])", message, re.IGNORECASE)
+        }
+        if len(numbers) == 1:
+            token = numbers.pop()
+            whole = _to_int(token)
+            if current.max_members is None and whole is not None and 2 <= whole <= 20:
+                updates["max_members"] = whole
+            elif current.max_members is not None and current.contribution_lamports is None:
+                try:
+                    lamports = Decimal(token) * Decimal("1000000000")
+                except Exception:
+                    lamports = None
+                if lamports is not None and lamports > 0 and lamports == lamports.to_integral_value():
+                    updates["contribution_lamports"] = int(lamports)
+
     # Accept standalone names, but reject conversational responses.
     if current.group_name is None and "group_name" not in updates:
         is_structured_update = bool(
@@ -185,6 +220,8 @@ def fallback_extract(message: str, current: GroupSpec) -> GroupSpec:
             or len(words) > 5
             or any(w in CHATTER for w in words)
             or "stokvel" in words and len(words) > 3
+            # "seven" or "0.5" answers a different question; it is not a name.
+            or all(_to_int(w) is not None or re.fullmatch(r"\d+(?:\.\d+)?", w) for w in words)
         )
 
         if (

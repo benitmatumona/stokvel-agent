@@ -165,3 +165,32 @@ async def test_can_you_hear_me_gets_a_natural_reply_and_no_name():
     r = await say("Hi let me know if you can hear me")
     assert r["reply"].startswith(("Hello!", "Yes, I'm here"))
     assert r["group_spec"]["group_name"] is None
+
+
+@pytest.mark.anyio
+async def test_bare_answers_fill_the_detail_that_was_asked_for():
+    r = await say("Money")
+    sid = r["session_id"]
+    r = await say("Seven let's say seven", sid)
+    assert r["group_spec"]["max_members"] == 7
+    r = await say("um zero point five", sid)  # words are not guessed as amounts
+    assert r["group_spec"]["contribution_lamports"] is None
+    r = await say("0.5", sid)
+    assert r["group_spec"]["contribution_lamports"] == 500_000_000
+    assert r["state"] == "awaiting_approval"
+
+
+@pytest.mark.anyio
+async def test_bare_dollar_amount_is_never_taken_as_sol():
+    r = await say("Money")
+    r = await say("seven", r["session_id"])
+    r = await say("200 dollars", r["session_id"])
+    assert r["group_spec"]["contribution_lamports"] is None
+    assert "SOL" in r["reply"]
+
+
+@pytest.mark.anyio
+async def test_a_number_does_not_become_the_name():
+    r = await say("seven")
+    assert r["group_spec"]["group_name"] is None
+    assert r["group_spec"]["max_members"] is None

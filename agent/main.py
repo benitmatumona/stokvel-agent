@@ -9,6 +9,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from agent.config import (
+    GROQ_API_KEY,
+    GROQ_MODEL,
     ELEVENLABS_API_KEY,
     ELEVENLABS_MODEL,
     ELEVENLABS_URL,
@@ -55,6 +57,12 @@ def health_check():
         "status": "healthy",
         "service": "stokvel-agent",
     }
+
+
+@app.get("/llm/status")
+def llm_status():
+    """Is the language model on? False means the keyword fallback is in use."""
+    return {"llm": bool(GROQ_API_KEY), "model": GROQ_MODEL if GROQ_API_KEY else None}
 
 
 @app.post("/chat")
