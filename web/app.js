@@ -57,6 +57,33 @@ function runLocalCommand(text) {
   return null;
 }
 
+/* Interface tools requested by the agent. The server already validated them,
+   but the browser checks again: only these known actions can ever run. */
+function setToggle(el, on) {
+  if (typeof on !== "boolean" || el.checked === on) return;
+  el.checked = on;
+  el.dispatchEvent(new Event("change"));
+}
+
+function applyUiActions(actions) {
+  if (!Array.isArray(actions)) return;
+  for (const a of actions.slice(0, 5)) {
+    if (!a || typeof a !== "object") continue;
+    if (a.type === "set_theme") {
+      const name = a.theme === "next" ? nextTheme() : a.theme;
+      if (name === "auto" || THEMES.includes(name)) { applyTheme(name); avatar.smile(); }
+    } else if (a.type === "set_assistant") {
+      if (a.action === "hide") setAvatarVisible(false);
+      else if (a.action === "show") { setAvatarVisible(true); avatar.wave(); }
+      else if (a.action === "wave") avatar.wave();
+      else if (a.action === "smile") avatar.smile();
+    } else if (a.type === "set_voice") {
+      setToggle(els.voiceReplies, a.voice_replies);
+      setToggle(els.handsFree, a.hands_free);
+    }
+  }
+}
+
 function renderActions() {
   const box = $("actions");
   const cfg = {
@@ -174,7 +201,7 @@ function resetUi() {
   renderPreview({});
   stage = "none";
   $("actions").hidden = true; $("share").hidden = true;
-  addMessage("agent", "Hi! Tell me about the stokvel you want to start: its name, how many members, and how much each pays.");
+  addMessage("agent", "Hi! Tell me about the stokvel you want to start: its name, how many members, and how much each pays. You can also ask me how the app works, or ask me to change the theme.");
 }
 
 /* ---------- speaking ---------- */
@@ -249,6 +276,7 @@ async function send(message) {
     const data = await res.json();
     sessionId = data.session_id;
     addMessage("agent", data.reply);
+    applyUiActions(data.ui_actions);
     renderPreview(data.group_spec);
     renderStages(data.state);
     stage = data.state === "approved" ? "approved" : "none";

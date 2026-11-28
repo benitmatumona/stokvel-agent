@@ -17,3 +17,7 @@ __pycache__/
 # Virtual environments
 venv/
 keys/
+
+# Editor/script backups
+*.bak
+*.bak.*

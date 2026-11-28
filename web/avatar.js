@@ -2,8 +2,9 @@
 
 /* Animated assistant that lives in the bottom-right corner.
    It can speak (mouth moves), smile, wave, listen, and carry out small
-   interface commands such as changing the theme. Commands are handled in the
-   browser and never reach the agent server, so they cannot touch a group. */
+   interface commands such as changing the theme. Short commands are handled in the
+   browser; anything else (including every question) goes to the agent, which can
+   request the same actions through its validated tools. */
 
 const THEMES = ["light", "dark", "ocean", "sunset"];
 
@@ -23,6 +24,8 @@ const MOUTHS = {
 function parseCommand(text) {
   const t = String(text).toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
   if (!t || t.split(" ").length > 10) return null;
+  // A question ("how do I change the theme?") goes to the agent to be answered.
+  if (/^(?:(?:well|um|uh|so|okay|ok|wait|hmm)\s+)*(how|what|where|why|which)\b/.test(t)) return null;
 
   if (/\b(hide|remove|dismiss)\b.*\b(avatar|face|character|assistant|yourself)\b/.test(t)) return { type: "hide" };
   if (/\b(show|bring back|unhide)\b.*\b(avatar|face|character|assistant|yourself)\b/.test(t)) return { type: "show" };

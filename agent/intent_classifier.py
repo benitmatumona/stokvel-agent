@@ -8,6 +8,7 @@ import httpx
 from agent.config import GROQ_API_KEY, GROQ_MODEL, GROQ_URL
 from agent.intent import IntentResult, IntentType
 from agent.spec import GroupSpec
+from agent.toolkit import catalog_for_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -47,8 +48,14 @@ CONTINUE_WORKFLOW:
 The user wants to resume an interrupted stokvel creation process.
 
 UI_ACTION:
-The user requests an interface action, such as changing the theme,
-navigating to a page, or showing or hiding the avatar.
+The user asks to change the app itself: theme or colours, showing or hiding
+the assistant, voice replies, hands-free listening. Put the requests in
+arguments as {"calls": [{"tool": "<name>", "args": {...}}]} using ONLY these
+tools (several calls are allowed in one message):
+__TOOLS__
+Example: "make it dark and turn off the voice" ->
+{"calls": [{"tool": "set_theme", "args": {"theme": "dark"}},
+           {"tool": "set_voice", "args": {"voice_replies": false}}]}
 
 UNKNOWN:
 The request is unclear or does not fit the supported categories.
@@ -67,7 +74,15 @@ Rules:
 8. For UI_ACTION, include the requested action and its arguments.
 9. Confidence must be between 0 and 1.
 10. If uncertain, return UNKNOWN.
+11. People often speak naturally and use speech-to-text, so wording may be
+    messy ("well uh how do you use the app"). Any request to be taught,
+    guided, or told how the app works is APP_HELP, even in the middle of
+    answering a question the assistant asked (such as the stokvel's name).
+12. Chatter, questions and requests are never stokvel information. Only
+    classify UPDATE_STOKVEL when the message actually offers a name, a number
+    of members, or a contribution amount.
 """
+SYSTEM_PROMPT = SYSTEM_PROMPT.replace("__TOOLS__", catalog_for_prompt())
 
 
 def _unknown() -> IntentResult:
