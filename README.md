@@ -233,3 +233,25 @@ stokvel-agent-phase-1/
 ## Test coverage (attacks)
 
 `tests/attacks.ts` adds: no withdraw/update instruction exists, the organiser cannot drain the vault, rules cannot be re-created, and a 12-member group runs 12 rounds with the vault reconciling and each member paid exactly once.
+
+## Talking to the assistant
+
+The assistant converses; it is not only a form-filler. At any point you can ask
+how the app works ("how do I use this?"), ask what you have entered so far, or
+ask it to change the interface ("switch to dark theme", "hide the assistant",
+"turn off voice replies"). It answers, then gently returns to the next missing
+detail.
+
+How it is built (`agent/`):
+
+- `intent_classifier.py` decides what the latest message is (help, question,
+  interface command, stokvel details, ...). With no `GROQ_API_KEY`, regex rules
+  in `loop.fallback_intent` do this instead.
+- `converse.py` + `app_guide.py` answer questions. The LLM only sees the facts
+  in `APP_GUIDE`; `offline_answer()` covers the same topics without an LLM.
+- `toolkit.py` is the whitelist of interface tools (`set_theme`,
+  `set_assistant`, `set_voice`). Requests are validated, returned as
+  `ui_actions`, and applied by `applyUiActions()` in `web/app.js`. To add a tool,
+  add it to `TOOL_CATALOG`, `run_tool()` and `applyUiActions()`.
+- Approval, safety tests and deployment are deliberately **not** tools. They
+  stay behind the gates in `loop.py` and `tools.py`, and a test enforces this.

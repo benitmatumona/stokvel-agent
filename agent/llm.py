@@ -20,12 +20,16 @@ Return only JSON with these fields:
 {
   "group_name": null,
   "contribution_lamports": null,
+  "contribution_zar_cents": null,
   "max_members": null
 }
 
 Rules:
-- Convert SOL to lamports.
+- Convert SOL contributions to lamports.
 - 1 SOL = 1,000,000,000 lamports.
+- Convert South African rand (R or ZAR) contributions to cents.
+- 1 rand = 100 cents. For example, R500 = 50000 cents.
+- Never put a rand amount into contribution_lamports.
 - Never invent missing information.
 - max_members must be between 2 and 20.
 """
@@ -48,6 +52,13 @@ CHATTER = {
     "again", "instead", "going", "gonna", "want", "need", "like", "test",
     "testing", "technician",
 }
+
+
+_WORDS = "|".join(sorted((re.escape(w) for w in NUMBER_WORDS), key=len, reverse=True))
+_OTHER_CURRENCY = re.compile(
+    r"\$|\b(?:usd|us|dollars?|bucks|euros?|eur|pounds?|gbp|rands?|zar)\b",
+    re.IGNORECASE,
+)
 
 
 def _to_int(token: str) -> int | None:
@@ -83,6 +94,21 @@ def fallback_extract(message: str, current: GroupSpec) -> GroupSpec:
         if count is not None:
             updates["max_members"] = count
 
+    # Explicit South African rand amounts are stored as integer cents.
+    zar_match = re.search(
+        r"\bR\s*(\d[\d,]*(?:\.\d{1,2})?)\b|"
+        r"\b(\d[\d,]*(?:\.\d{1,2})?)\s*(?:ZAR|rands?)\b",
+        message,
+        re.IGNORECASE,
+    )
+    if zar_match:
+        raw_amount = next(
+            value for value in zar_match.groups() if value is not None
+        )
+        cents = Decimal(raw_amount.replace(",", "")) * Decimal("100")
+        if cents == cents.to_integral_value():
+            updates["contribution_zar_cents"] = int(cents)
+
     contribution_match = re.search(
         r"(?<![\w.])(-?\d+(?:\.\d+)?)\s*SOL\b",
         message,
@@ -90,8 +116,9 @@ def fallback_extract(message: str, current: GroupSpec) -> GroupSpec:
     )
     amount = contribution_match.group(1) if contribution_match else None
 
-    if amount is None:
+    if amount is None and not zar_match:
         # Spoken amounts often omit the unit: "each contributing 0.01".
+        # Do not reinterpret an explicitly detected rand amount as SOL.
         loose = re.search(
             r"(?:each|per\s+(?:member|person)|contribut\w*|pay\w*|put(?:ting)?\s+in|deposit\w*)"
             r"\D{0,25}?(?<![\w.])(\d+(?:\.\d+)?)(?!\s*(?:members?|people|persons?|friends)\b)",
@@ -111,11 +138,41 @@ def fallback_extract(message: str, current: GroupSpec) -> GroupSpec:
     if re.search(r"\bhalf\s+a\s+SOL\b", message, re.IGNORECASE):
         updates["contribution_lamports"] = 500_000_000
 
+    # Answers to the question just asked are often a bare number:
+    # "seven", "seven, let's say seven", "0.5". Once the name is known, a single
+    # number means the next missing detail. Amounts in other currencies are not
+    # guessed as SOL.
+    if (
+        current.group_name is not None
+        and "max_members" not in updates
+        and "contribution_lamports" not in updates
+        and "contribution_zar_cents" not in updates
+        and not _OTHER_CURRENCY.search(message)
+    ):
+        numbers = {
+            m.group(0).lower()
+            for m in re.finditer(r"(?<![\w.])(?:\d+(?:\.\d+)?|" + _WORDS + r")(?![\w.])", message, re.IGNORECASE)
+        }
+        if len(numbers) == 1:
+            token = numbers.pop()
+            whole = _to_int(token)
+            if current.max_members is None and whole is not None and 2 <= whole <= 20:
+                updates["max_members"] = whole
+            elif current.max_members is not None and current.contribution_lamports is None:
+                try:
+                    lamports = Decimal(token) * Decimal("1000000000")
+                except Exception:
+                    lamports = None
+                if lamports is not None and lamports > 0 and lamports == lamports.to_integral_value():
+                    updates["contribution_lamports"] = int(lamports)
+
     # Accept standalone names, but reject conversational responses.
     if current.group_name is None and "group_name" not in updates:
         is_structured_update = bool(
             re.search(
                 r"\b\d+\s+members?\b|\b" + _NUM + r"\s+" + _PEOPLE + r"\b|"
+                r"\bR\s*\d[\d,]*(?:\.\d{1,2})?\b|"
+                r"\b\d[\d,]*(?:\.\d{1,2})?\s*(?:ZAR|rands?)\b|"
                 r"(?<![\w.])-?\d+(?:\.\d+)?\s*SOL\b|"
                 r"\bhalf\s+a\s+SOL\b",
                 message,
@@ -163,6 +220,8 @@ def fallback_extract(message: str, current: GroupSpec) -> GroupSpec:
             or len(words) > 5
             or any(w in CHATTER for w in words)
             or "stokvel" in words and len(words) > 3
+            # "seven" or "0.5" answers a different question; it is not a name.
+            or all(_to_int(w) is not None or re.fullmatch(r"\d+(?:\.\d+)?", w) for w in words)
         )
 
         if (
@@ -226,6 +285,7 @@ async def extract_group_spec(
         allowed_fields = {
             "group_name",
             "contribution_lamports",
+            "contribution_zar_cents",
             "max_members",
         }
 
@@ -235,11 +295,20 @@ async def extract_group_spec(
             if key in allowed_fields and value is not None
         }
 
-        # Validate Groq's extracted information.
-        return GroupSpec.model_validate({
-            **current.model_dump(),
-            **updates,
-        })
+        # Recover fields Groq omitted using deterministic local extraction.
+        # Groq's non-null values take precedence over the fallback.
+        fallback = fallback_extract(message, current)
+        merged = current.model_dump()
+
+        for field in allowed_fields:
+            fallback_value = getattr(fallback, field)
+            if fallback_value is not None:
+                merged[field] = fallback_value
+
+        merged.update(updates)
+
+        # Validate the combined information.
+        return GroupSpec.model_validate(merged)
 
     except (
         httpx.HTTPError,

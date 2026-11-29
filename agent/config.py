@@ -21,3 +21,6 @@ DEPLOY_COMMAND = os.getenv("DEPLOY_COMMAND", "yarn -s ts-node scripts/deploy_gro
 # Optional persistence. Without both values, sessions live in memory only.
 SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").rstrip("/")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")  # service_role key; server-side only
+
+# Optional CoinGecko Demo API key for live exchange rates.
+COINGECKO_API_KEY = os.getenv("COINGECKO_API_KEY")

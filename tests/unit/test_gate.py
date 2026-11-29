@@ -30,14 +30,37 @@ def test_session_cannot_deploy_without_complete_spec():
 
 
 def test_complete_approved_session_can_pass_gate():
+    spec = GroupSpec(
+        contribution_lamports=500_000_000,
+        max_members=10,
+    )
     session = AgentSession(
         session_id="test-2",
         state=SessionState.APPROVED,
-        spec=GroupSpec(
-            contribution_lamports=500_000_000,
-            max_members=10,
-        ),
+        spec=spec,
         explicit_approval=True,
         tests_passed=True,
+        tests_rules_hash=spec.rules_hash(),
     )
     assert session.can_deploy is True
+
+
+def test_session_cannot_deploy_when_tests_cover_old_rules():
+    spec = GroupSpec(
+        contribution_lamports=500_000_000,
+        max_members=10,
+    )
+    session = AgentSession(
+        session_id="test-3",
+        state=SessionState.APPROVED,
+        spec=spec,
+        explicit_approval=True,
+        tests_passed=True,
+        tests_rules_hash=spec.rules_hash(),
+    )
+
+    session.spec = spec.model_copy(
+        update={"contribution_lamports": 600_000_000}
+    )
+
+    assert session.can_deploy is False

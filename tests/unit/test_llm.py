@@ -293,3 +293,128 @@ def test_explicit_naming_can_rename():
     assert s.group_name == "Family Savings"
     assert _fb("name it Soweto Savers", s).group_name == "Soweto Savers"
     assert _fb("A stokvel called Gogo Club for 5 people, each paying 0.2 SOL").group_name == "Gogo Club"
+
+
+def test_extract_rand_contribution():
+    spec = fallback_extract("Everyone contributes R500 per month", GroupSpec())
+    assert spec.contribution_zar_cents == 50_000
+    assert spec.contribution_lamports is None
+
+
+def test_extract_rand_with_cents():
+    spec = fallback_extract("Each member pays R500.50", GroupSpec())
+    assert spec.contribution_zar_cents == 50_050
+
+
+def test_extract_rand_written_as_currency_name():
+    spec = fallback_extract("Each member contributes 1,000 rand", GroupSpec())
+    assert spec.contribution_zar_cents == 100_000
+
+
+def test_extract_complete_rand_stokvel_details():
+    spec = fallback_extract(
+        "Create a stokvel called Ubuntu Savings with 5 members, "
+        "each contributing R500 monthly",
+        GroupSpec(),
+    )
+    assert spec.group_name == "Ubuntu Savings"
+    assert spec.max_members == 5
+    assert spec.contribution_zar_cents == 50_000
+    assert spec.contribution_lamports is None
+
+
+def test_groq_rand_field_is_accepted(monkeypatch):
+    import asyncio
+    import json
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "choices": [{
+                    "message": {
+                        "content": json.dumps({
+                            "group_name": "Ubuntu Savings",
+                            "max_members": 5,
+                            "contribution_zar_cents": 50_000,
+                        })
+                    }
+                }]
+            }
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, *args, **kwargs):
+            return Response()
+
+    monkeypatch.setattr("agent.llm.GROQ_API_KEY", "test-key")
+    monkeypatch.setattr("agent.llm.httpx.AsyncClient", Client)
+
+    spec = asyncio.run(
+        extract_group_spec(
+            "Ubuntu Savings has 5 members contributing R500",
+            GroupSpec(),
+        )
+    )
+
+    assert spec.contribution_zar_cents == 50_000
+    assert spec.contribution_lamports is None
+
+
+@pytest.mark.anyio
+async def test_groq_missing_rand_field_uses_local_extraction(monkeypatch):
+    import json
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "choices": [{
+                    "message": {
+                        "content": json.dumps({
+                            "group_name": "Ubuntu Savings",
+                            "max_members": 5,
+                            "contribution_zar_cents": None,
+                        })
+                    }
+                }]
+            }
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, *args, **kwargs):
+            return Response()
+
+    monkeypatch.setattr("agent.llm.GROQ_API_KEY", "test-key")
+    monkeypatch.setattr("agent.llm.httpx.AsyncClient", Client)
+
+    spec = await extract_group_spec(
+        "Create a stokvel called Ubuntu Savings with 5 members, "
+        "each contributing R500 monthly",
+        GroupSpec(),
+    )
+
+    assert spec.group_name == "Ubuntu Savings"
+    assert spec.max_members == 5
+    assert spec.contribution_zar_cents == 50_000
+    assert spec.contribution_lamports is None
