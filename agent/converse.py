@@ -8,7 +8,7 @@ import logging
 import httpx
 
 from agent.app_guide import APP_GUIDE, offline_answer
-from agent.config import GROQ_API_KEY, GROQ_MODEL, GROQ_URL
+from agent.config import GROQ_API_KEY, GROQ_MODEL, GROQ_URL, MIN_REPLY_TOKENS, REASONING_PARAMS
 from agent.session import AgentSession
 from agent.toolkit import catalog_for_prompt
 
@@ -73,7 +73,8 @@ async def answer_question(
                     json={
                         "model": GROQ_MODEL,
                         "temperature": 0.4,
-                        "max_tokens": 220,
+                        "max_tokens": max(220, MIN_REPLY_TOKENS),
+                        **REASONING_PARAMS,
                         "messages": messages,
                     },
                 )

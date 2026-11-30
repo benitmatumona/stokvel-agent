@@ -199,6 +199,49 @@ async def test_locked_configuration_cannot_be_edited_by_the_agent(monkeypatch):
     assert r["state"] == "approved"
 
 
+
+# ---- starting a fresh group ----
+
+@pytest.mark.anyio
+async def test_agent_can_start_a_new_group_while_drafting(monkeypatch):
+    script(monkeypatch,
+           calls(call("new_group")),
+           {"content": "Of course. Let's start fresh!"})
+
+    r = await say("Can I create a new one?")
+
+    assert r["ui_actions"] == [{"type": "new_group"}]
+    assert "start fresh" in r["reply"].lower()
+
+
+@pytest.mark.anyio
+async def test_agent_can_start_a_new_group_while_awaiting_approval(monkeypatch):
+    script(monkeypatch,
+           calls(call("update_stokvel", group_name="Holiday Club",
+                      max_members=10, contribution_sol=0.5)),
+           {"content": "I've saved those details."})
+
+    first = await say("Create Holiday Club with 10 members contributing 0.5 SOL")
+    assert first["state"] == "awaiting_approval"
+
+    script(monkeypatch,
+           calls(call("new_group")),
+           {"content": "No problem. Let's start a different group!"})
+
+    r = await say("Actually, let's start again", first["session_id"])
+
+    assert r["ui_actions"] == [{"type": "new_group"}]
+    assert "start" in r["reply"].lower()
+
+
+def test_system_prompt_explains_new_group_rules():
+    assert "NEW GROUP REQUESTS" in agent_loop.SYSTEM_PROMPT
+    assert "DRAFTING" in agent_loop.SYSTEM_PROMPT
+    assert "AWAITING_APPROVAL" in agent_loop.SYSTEM_PROMPT
+    assert "APPROVED" in agent_loop.SYSTEM_PROMPT
+    assert "New group button" in agent_loop.SYSTEM_PROMPT
+
+
 # ---- fallbacks ----
 
 @pytest.mark.anyio

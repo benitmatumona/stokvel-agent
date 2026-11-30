@@ -18,7 +18,7 @@ import httpx
 from pydantic import ValidationError
 
 from agent.app_guide import APP_GUIDE, NOT_AVAILABLE
-from agent.config import GROQ_API_KEY, GROQ_MODEL, GROQ_URL
+from agent.config import GROQ_API_KEY, GROQ_MODEL, GROQ_URL, MIN_REPLY_TOKENS, REASONING_PARAMS
 from agent.session import AgentSession, SessionState
 from agent.spec import GroupSpec
 from agent.store import save_session
@@ -27,6 +27,7 @@ from agent.toolkit import run_tool
 logger = logging.getLogger(__name__)
 
 MAX_ROUNDS = 5
+LAST_ERROR: dict[str, str] = {}   # why the last model call failed, for /llm/check
 MAX_UNCONFIRMED_SOL = 100
 LAMPORTS_PER_SOL = 1_000_000_000
 
@@ -68,6 +69,19 @@ HOW YOU WORK
   as soon as the person gives them, in any order and any wording. Changing a
   detail is always fine before approval. After you save details, do NOT ask for
   approval yourself: the app shows the summary and asks.
+
+NEW GROUP REQUESTS
+- If the person wants to abandon the current draft and start a different stokvel,
+  call new_group. Understand natural phrases such as "start again", "create a new
+  one", "let's make another group", or "I want to start over".
+- You may call new_group while the live state is DRAFTING or
+  AWAITING_APPROVAL. This clears the current draft and starts a fresh conversation.
+- If the live state is APPROVED or DEPLOYED, do NOT try to bypass the lock or
+  change the approved group. Explain kindly that they must press the on-screen
+  New group button at the bottom of the page.
+- Do not confuse questions about creating a new group with a request to explain
+  how group creation works. If they ask how, explain; if they ask to start one,
+  use the tool.
 - Speech-to-text mishears "SOL" as "soul", "saul", "sole" or "s o l". Treat those
   as SOL when they follow an amount. If a stokvel name sounds like a mis-heard
   sentence rather than a name, confirm it before saving it.
@@ -157,7 +171,7 @@ TOOLS = [
         "Turn spoken replies or hands-free listening on or off.",
         {"voice_replies": {"type": "boolean"}, "hands_free": {"type": "boolean"}},
     ),
-    _fn("new_group", "Clear the draft and start a brand new stokvel. Only works before approval.", {}),
+    _fn("new_group", "Start a completely fresh stokvel when the person wants to abandon the current draft. Use in DRAFTING or AWAITING_APPROVAL. In APPROVED or DEPLOYED state, explain that they must press the on-screen New group button; the tool will reject the request.", {}),
     _fn("list_capabilities", "List exactly what the app can and cannot do. Use it when asked for something you are unsure the app supports.", {}),
 ]
 
@@ -332,7 +346,8 @@ async def _chat(messages: list[dict]) -> dict | None:
                 json={
                     "model": GROQ_MODEL,
                     "temperature": 0.6,
-                    "max_tokens": 400,
+                    "max_tokens": MIN_REPLY_TOKENS,
+                    **REASONING_PARAMS,
                     "messages": messages,
                     "tools": TOOLS,
                     "tool_choice": "auto",
@@ -341,7 +356,9 @@ async def _chat(messages: list[dict]) -> dict | None:
             response.raise_for_status()
         return response.json()["choices"][0]["message"]
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
-        logger.warning("Agent model call failed (%s). Using rule-based fallback.", type(exc).__name__)
+        body = getattr(getattr(exc, "response", None), "text", "")[:300]
+        logger.warning("Agent model call failed (%s) %s. Using rule-based fallback.", type(exc).__name__, body)
+        LAST_ERROR["message"] = f"{type(exc).__name__} {body}".strip()
         return None
 
 
