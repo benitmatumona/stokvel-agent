@@ -5,7 +5,12 @@ from dotenv import load_dotenv
 load_dotenv()
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+
+# gpt-oss models "think" before answering, and that thinking counts against max_tokens.
+# Keep it short and leave room, or replies come back empty.
+REASONING_PARAMS = {"reasoning_effort": "low"} if "gpt-oss" in GROQ_MODEL else {}
+MIN_REPLY_TOKENS = 1500 if REASONING_PARAMS else 400
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 

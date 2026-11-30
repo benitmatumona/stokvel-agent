@@ -276,43 +276,154 @@ function showBasicModeNote(basic) {
 }
 
 /* ---------- speaking ---------- */
+let currentAudioUrl = null;
+let speechGeneration = 0;
+let cancelActiveSpeech = null;
+
 function cancelPlayback() {
-  if (currentAudio) {
-    const a = currentAudio; currentAudio = null;
-    a.pause(); a.dispatchEvent(new Event("ended"));   // lets a waiting speak() finish
+  if (cancelActiveSpeech) {
+    const cancel = cancelActiveSpeech;
+    cancelActiveSpeech = null;
+    cancel();
   }
-  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+
+  if (currentAudio) {
+    const audio = currentAudio;
+    currentAudio = null;
+    audio.pause();
+  }
+
+  if (currentAudioUrl) {
+    URL.revokeObjectURL(currentAudioUrl);
+    currentAudioUrl = null;
+  }
+
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+
+  avatar.setSpeaking(false);
 }
 
-function stopSpeaking() { avatar.setSpeaking(false); cancelPlayback(); }
+function stopSpeaking() {
+  speechGeneration++;
+  cancelPlayback();
+}
 
 async function speak(text) {
-  if (!els.voiceReplies.checked) { avatar.smile(); return; }
-  avatar.setSpeaking(true);
-  try { await speakInner(text); } finally { avatar.setSpeaking(false); }
+  if (!els.voiceReplies.checked) {
+    avatar.smile();
+    return;
+  }
+
+  const generation = ++speechGeneration;
+  cancelPlayback();
+
+  try {
+    await speakInner(text, generation);
+  } finally {
+    if (generation === speechGeneration) {
+      avatar.setSpeaking(false);
+    }
+  }
 }
 
-async function speakInner(text) {
-  cancelPlayback();
+async function speakInner(text, generation) {
   if (serverVoice) {
     try {
-      const res = await fetch("/tts", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }),
+      const response = await fetch("/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
       });
-      if (res.ok) {
-        const audio = new Audio(URL.createObjectURL(await res.blob()));
+
+      if (response.ok) {
+        const blob = await response.blob();
+
+        if (generation !== speechGeneration) return;
+
+        const audioUrl = URL.createObjectURL(blob);
+        const audio = new Audio(audioUrl);
+
+        currentAudioUrl = audioUrl;
         currentAudio = audio;
-        await new Promise((resolve) => { audio.onended = resolve; audio.onerror = resolve; audio.play().catch(resolve); });
-        return;
+
+        const played = await new Promise((resolve) => {
+          let finished = false;
+
+          const finish = (success) => {
+            if (finished) return;
+            finished = true;
+
+            if (cancelActiveSpeech === cancelThisPlayback) {
+              cancelActiveSpeech = null;
+            }
+
+            resolve(success);
+          };
+
+          const cancelThisPlayback = () => finish(false);
+          cancelActiveSpeech = cancelThisPlayback;
+
+          audio.onplaying = () => {
+            if (generation === speechGeneration) {
+              avatar.setSpeaking(true);
+            }
+          };
+
+          audio.onended = () => finish(true);
+          audio.onerror = () => finish(false);
+
+          audio.play().catch(() => finish(false));
+        });
+
+        if (currentAudio === audio) {
+          currentAudio = null;
+        }
+
+        if (currentAudioUrl === audioUrl) {
+          URL.revokeObjectURL(audioUrl);
+          currentAudioUrl = null;
+        }
+
+        if (played || generation !== speechGeneration) return;
       }
-    } catch (_) { /* fall through to browser voice */ }
+    } catch (_) {
+      // Fall back to browser speech if server speech fails.
+    }
   }
-  if ("speechSynthesis" in window) {
+
+  if ("speechSynthesis" in window && generation === speechGeneration) {
     await new Promise((resolve) => {
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = "en-ZA";
-      u.onend = resolve; u.onerror = resolve;
-      window.speechSynthesis.speak(u);
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = "en-ZA";
+
+      let finished = false;
+
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+
+        if (cancelActiveSpeech === cancelThisUtterance) {
+          cancelActiveSpeech = null;
+        }
+
+        resolve();
+      };
+
+      const cancelThisUtterance = () => finish();
+      cancelActiveSpeech = cancelThisUtterance;
+
+      utterance.onstart = () => {
+        if (generation === speechGeneration) {
+          avatar.setSpeaking(true);
+        }
+      };
+
+      utterance.onend = finish;
+      utterance.onerror = finish;
+
+      window.speechSynthesis.speak(utterance);
     });
   }
 }

@@ -18,6 +18,7 @@ from agent.config import (
 )
 from uuid import uuid4
 
+import agent.agent_loop as agent_loop
 from agent.agent_loop import clean_client_state, greet, llm_available
 from agent.loop import process_message
 from agent.session import AgentSession, ConversationMessage
@@ -73,6 +74,20 @@ def llm_status():
 
 class StartRequest(BaseModel):
     client_state: dict | None = None
+
+
+@app.get("/llm/check")
+async def llm_check_endpoint():
+    """Actually call the model once, and say why if it fails."""
+    if not llm_available():
+        return {"ok": False, "error": "GROQ_API_KEY is not set."}
+    agent_loop.LAST_ERROR.clear()
+    reply = await agent_loop._chat([{"role": "user", "content": "Reply with the single word: ready"}])
+    text = ((reply or {}).get("content") or "").strip()
+    if text:
+        return {"ok": True, "model": GROQ_MODEL, "reply": text[:80]}
+    return {"ok": False, "model": GROQ_MODEL,
+            "error": agent_loop.LAST_ERROR.get("message") or "The model returned an empty reply."}
 
 
 @app.post("/chat/start")
