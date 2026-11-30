@@ -14,10 +14,47 @@ import re
 THEMES = ("light", "dark", "ocean", "sunset", "auto")
 GESTURES = ("wave", "smile")
 
+COLOR_NAMES = {
+    "black": "#000000", "white": "#ffffff", "grey": "#808080", "gray": "#808080",
+    "red": "#e5322d", "orange": "#ff8a00", "yellow": "#ffd400", "green": "#1faa59",
+    "blue": "#1e6bff", "navy": "#0b1f4d", "purple": "#7a3cff", "violet": "#7a3cff",
+    "pink": "#ff5fa2", "brown": "#8b5a2b", "teal": "#0f9d9a", "cyan": "#14b8e6",
+    "gold": "#d4a017", "maroon": "#7a1630", "lime": "#7ed321", "beige": "#f3e9d2",
+    "cream": "#fff8e7", "silver": "#c0c0c0",
+}
+_HEX = re.compile(r"#?([0-9a-fA-F]{6}|[0-9a-fA-F]{3})")
+
+
+def normalize_color(value) -> str | None:
+    """A colour name or #hex becomes '#rrggbb', or None if it is not a known colour."""
+    text = str(value or "").strip().lower()
+    if text in COLOR_NAMES:
+        return COLOR_NAMES[text]
+    m = _HEX.fullmatch(text)
+    if not m:
+        return None
+    digits = m.group(1)
+    if len(digits) == 3:
+        digits = "".join(ch * 2 for ch in digits)
+    return "#" + digits.lower()
+
+
 TOOL_CATALOG = {
     "set_theme": {
         "description": "Change the colour theme of the app.",
         "args": {"theme": "one of light, dark, ocean, sunset, auto, next"},
+    },
+    "set_colors": {
+        "description": "Set custom colours: page background, text, and/or accent (buttons, borders).",
+        "args": {
+            "background": "optional colour name or #hex",
+            "text": "optional colour name or #hex",
+            "accent": "optional colour name or #hex",
+        },
+    },
+    "new_group": {
+        "description": "Clear the draft and start a brand new stokvel (only before approval).",
+        "args": {},
     },
     "set_assistant": {
         "description": "Show or hide the animated assistant, or make it wave or smile.",
@@ -67,6 +104,22 @@ def run_tool(name: str, args: dict | None) -> tuple[dict, str] | None:
                 f"Done. Switched to the {theme} theme.",
             )
         return None
+
+    if name == "set_colors":
+        action = {"type": "set_colors"}
+        for key in ("background", "text", "accent"):
+            if args.get(key) is None:
+                continue
+            color = normalize_color(args.get(key))
+            if color is None:
+                return None
+            action[key] = color
+        if len(action) == 1:
+            return None
+        return action, "Done. I've changed the colours."
+
+    if name == "new_group":
+        return {"type": "new_group"}, "Okay, starting a fresh group."
 
     if name == "set_assistant":
         action = str(args.get("action", "")).lower().strip()

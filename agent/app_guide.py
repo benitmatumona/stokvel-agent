@@ -44,6 +44,20 @@ The assistant never deploys or approves anything by itself.
 """.strip()
 
 
+NOT_AVAILABLE = """
+Things this app can NOT do (say so plainly, then offer the closest thing it can do):
+- Accept amounts in rand, dollars or any currency other than SOL (conversion is not connected yet).
+- Use USDC or other tokens, or mainnet. It works with SOL on devnet (a test network) only.
+- Change group details after approval (they are locked), or use a payout order other than the fixed rotation.
+- Groups smaller than 2 or larger than 20 members.
+- Dates, penalties, reminders or payment schedules.
+- Send, receive or hold money, or connect a wallet, inside the chat.
+- Change fonts, layout, language or the avatar's look. Only colours, the theme, and showing or hiding the assistant can change.
+- Approve, run the safety tests or deploy by itself. Only the person can, by saying "yes I approve" and pressing the buttons.
+- Anything outside this app (emails, web searches, other apps).
+""".strip()
+
+
 _TOPICS = [
     (
         r"\b(hear me|hearing me|can you hear|are you there|are you listening)\b",

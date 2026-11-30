@@ -16,7 +16,11 @@ from agent.config import (
     ELEVENLABS_URL,
     ELEVENLABS_VOICE_ID,
 )
+from uuid import uuid4
+
+from agent.agent_loop import clean_client_state, greet, llm_available
 from agent.loop import process_message
+from agent.session import AgentSession, ConversationMessage
 from agent.store import get_session, save_session
 from agent.tools import GateError, deploy_group, run_attack_tests
 
@@ -38,6 +42,8 @@ TTS_CACHE_MAX = 64
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     session_id: str | None = None
+    # What the browser currently looks like, so the agent knows the app's settings.
+    client_state: dict | None = None
 
 
 class ChatResponse(BaseModel):
@@ -62,7 +68,29 @@ def health_check():
 @app.get("/llm/status")
 def llm_status():
     """Is the language model on? False means the keyword fallback is in use."""
-    return {"llm": bool(GROQ_API_KEY), "model": GROQ_MODEL if GROQ_API_KEY else None}
+    return {"llm": llm_available(), "model": GROQ_MODEL if llm_available() else None}
+
+
+class StartRequest(BaseModel):
+    client_state: dict | None = None
+
+
+@app.post("/chat/start")
+async def chat_start(request: StartRequest | None = None):
+    """A new conversation in which the assistant speaks first."""
+    session = AgentSession(session_id=str(uuid4()))
+    reply = await greet(session, clean_client_state(request.client_state if request else None))
+    session.conversation_history.append(ConversationMessage(role="assistant", content=reply))
+    save_session(session)
+    return {
+        "session_id": session.session_id,
+        "state": session.state.value,
+        "group_spec": session.spec.model_dump(),
+        "reply": reply,
+        "ui_actions": [],
+        "can_deploy": False,
+        "llm": llm_available(),
+    }
 
 
 @app.post("/chat")
@@ -70,6 +98,7 @@ async def chat(request: ChatRequest):
     result = await process_message(
         message=request.message,
         session_id=request.session_id,
+        client_state=request.client_state,
     )
 
     if "error" in result:

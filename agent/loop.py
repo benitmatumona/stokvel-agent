@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
+from agent.agent_loop import clean_client_state, run_agent_turn
 from agent.app_guide import offline_answer
 from agent.converse import answer_question
 from agent.intent import IntentType
@@ -32,6 +33,14 @@ _FOREIGN_CURRENCY = re.compile(
     r"|\b(?:usd|dollars?|euros?)\b",
     re.IGNORECASE,
 )
+
+
+_SOL_MISHEARD = re.compile(r"(?<=\d)\s*(?:soul|souls|saul|sole|sol|s\.?\s?o\.?\s?l\.?)(?![a-z])", re.IGNORECASE)
+
+
+def normalize_sol_words(message: str) -> str:
+    """Speech-to-text often writes SOL as "soul" or "s o l". Fix it after a number."""
+    return _SOL_MISHEARD.sub(" SOL", message)
 
 
 def fallback_intent(message: str):
@@ -125,9 +134,32 @@ APPROVE_PHRASES = {
     "yes please", "yes go ahead", "go ahead", "yeah", "yep",
     "looks good", "yes looks good", "that looks good", "sounds good",
     "i prove", "yes i prove", "i approved", "yes approved", "approve it",
+    "i approve it", "yes i approve it", "yes i do", "i do", "i agree", "yes i agree",
+    "confirm", "yes confirm", "confirmed", "that is correct", "correct", "yes that is correct",
+    "yes approve it", "yes go for it", "go for it", "do it", "yes do it",
 }
+_APPROVE_LEAD = re.compile(r"^(?:(?:alright|all right|ok|okay|well|so|right|sure|cool|great|fine|then|now|um|uh)\s+)+")
 MAX_UNCONFIRMED_LAMPORTS = 100 * 1_000_000_000  # 100 SOL
-REJECT_PHRASES = {"no", "no cancel", "cancel", "reject", "nope", "no thanks"}
+REJECT_PHRASES = {"no", "no cancel", "cancel", "reject", "nope", "no thanks", "i don't approve",
+                  "i do not approve", "no i don't approve", "no i do not approve", "don't approve",
+                  "i disapprove", "not yet", "wait", "stop"}
+
+
+def is_approval(message: str) -> bool:
+    text = _APPROVE_LEAD.sub("", normalize_reply(message))
+    return text in APPROVE_PHRASES
+
+
+_NEGATED_APPROVAL = re.compile(r"\b(?:don't|dont|do not|not|never|cannot|can't|cant)\s+(?:\w+\s+)?approve")
+
+
+def is_rejection(message: str) -> bool:
+    text = _APPROVE_LEAD.sub("", normalize_reply(message))
+    if text in REJECT_PHRASES or _NEGATED_APPROVAL.search(text):
+        return True
+    words = text.split()
+    # A short "no ..." ("no wait", "nope not yet") is a no. Longer sentences go to the agent.
+    return bool(words) and len(words) <= 4 and words[0] in {"no", "nope", "nah"}
 
 
 def normalize_reply(message: str) -> str:
@@ -267,9 +299,54 @@ def _record_exchange(
 
 
 
+async def _review_response(session: AgentSession) -> dict:
+    """Show the plain-language summary and ask for approval (details are complete)."""
+    session.state = SessionState.AWAITING_APPROVAL
+    session.explicit_approval = False
+    save_session(session)
+
+    contribution = format_lamports(session.spec.contribution_lamports)
+    group_name = session.spec.group_name or "your stokvel"
+
+    summary = session.spec.summary()
+    problems = deterministic_check(session.spec, summary)
+    judged = await llm_check(session.spec, summary)
+    if judged:
+        problems += judged
+    if problems:  # never ask the user to approve a summary that misdescribes the spec
+        session.state = SessionState.DRAFTING
+        save_session(session)
+        return {
+            "session_id": session.session_id,
+            "state": session.state.value,
+            "group_spec": session.spec.model_dump(),
+            "reply": "I could not produce a reliable summary of these rules, so I will not ask for approval. Please restate the details.",
+            "ui_actions": [],
+            "can_deploy": False,
+        }
+
+    session.reviewed_hash = session.spec.rules_hash()
+    save_session(session)
+    return {
+        "session_id": session.session_id,
+        "state": session.state.value,
+        "group_spec": session.spec.model_dump(),
+        "summary": summary,
+        "reply": (
+            f"Let's review {group_name}. "
+            f"It will have {session.spec.max_members} members, "
+            f"each contributing {contribution}. "
+            "Do you approve this configuration?"
+        ),
+        "ui_actions": [],
+        "can_deploy": False,
+    }
+
+
 async def _process_message(
     message: str,
     session_id: str | None = None,
+    client_state: dict | None = None,
 ) -> dict:
     # Find an existing conversation or create a new one.
     if session_id:
@@ -283,11 +360,24 @@ async def _process_message(
         session = AgentSession(session_id=str(uuid4()))
         save_session(session)
 
-    # Handle explicit approval separately from ordinary extraction.
-    normalized = normalize_reply(message)
+    # Handle explicit approval separately from ordinary extraction. This is plain
+    # code, never the model: only the person's own words can approve.
+    message = normalize_sol_words(message)
+
+    if session.state == SessionState.DRAFTING and not missing_information(session):
+        # Declined earlier (or edited) and the details are complete again. If the
+        # person approves the exact rules they last saw, that counts; otherwise the
+        # summary must be shown again first.
+        if is_approval(message):
+            if session.reviewed_hash == session.spec.rules_hash():
+                session.state = SessionState.AWAITING_APPROVAL
+            else:
+                review = await _review_response(session)
+                review["reply"] = "Let me show you the final version first. " + review["reply"]
+                return review
 
     if session.state == SessionState.AWAITING_APPROVAL:
-        if normalized in APPROVE_PHRASES:
+        if is_approval(message):
             session.state = SessionState.APPROVED
             session.explicit_approval = True
             save_session(session)
@@ -295,15 +385,16 @@ async def _process_message(
             return {
                 "session_id": session.session_id,
                 "state": session.state.value,
+                "group_spec": session.spec.model_dump(),
                 "reply": (
-                    "Configuration approved. "
-                    "No blockchain transaction has been executed. "
+                    "Approved! Nothing has been created on the blockchain yet. "
                     "Next step: press the Run safety tests button."
                 ),
+                "ui_actions": [],
                 "can_deploy": False,
             }
 
-        if normalized in REJECT_PHRASES:
+        if is_rejection(message):
             session.state = SessionState.DRAFTING
             session.explicit_approval = False
             save_session(session)
@@ -311,15 +402,47 @@ async def _process_message(
             return {
                 "session_id": session.session_id,
                 "state": session.state.value,
-                "reply": "Approval declined. We can revise your configuration.",
+                "group_spec": session.spec.model_dump(),
+                "reply": (
+                    "No problem, nothing was created. What would you like to change: "
+                    "the name, the number of members, or the amount?"
+                ),
+                "ui_actions": [],
                 "can_deploy": False,
             }
 
-    # Classify the message before attempting stokvel extraction.
     history = [
         item.model_dump()
         for item in session.conversation_history
     ]
+
+    # With a language model connected, one tool-using agent handles the
+    # conversation. It cannot approve, test or deploy; those stay above.
+    agent = await run_agent_turn(message, session, history, client_state)
+    if agent is not None:
+        reply = agent["reply"]
+        response = {
+            "session_id": session.session_id,
+            "state": session.state.value,
+            "group_spec": session.spec.model_dump(),
+            "reply": reply,
+            "missing_information": missing_information(session),
+            "ui_actions": agent["ui_actions"],
+            "can_deploy": False,
+        }
+        if (
+            agent["updated_details"]
+            and session.state == SessionState.DRAFTING
+            and not missing_information(session)
+        ):
+            review = await _review_response(session)
+            # The review asks for approval; keep the agent's own words before it.
+            review["reply"] = f"{reply} {review['reply']}".strip()
+            review["ui_actions"] = agent["ui_actions"]
+            return review
+        return response
+
+    # Classify the message before attempting stokvel extraction.
 
     try:
         intent_result = await classify_intent(
@@ -556,55 +679,17 @@ async def _process_message(
             "can_deploy": False,
         }
 
-    # All required details are available.
-    session.state = SessionState.AWAITING_APPROVAL
-    session.explicit_approval = False
-    save_session(session)
-
-    contribution = format_lamports(
-        session.spec.contribution_lamports
-    )
-
-    group_name = session.spec.group_name or "your stokvel"
-
-    summary = session.spec.summary()
-    problems = deterministic_check(session.spec, summary)
-    judged = await llm_check(session.spec, summary)
-    if judged:
-        problems += judged
-    if problems:  # never ask the user to approve a summary that misdescribes the spec
-        session.state = SessionState.DRAFTING
-        save_session(session)
-        return {
-            "session_id": session.session_id,
-            "state": session.state.value,
-            "group_spec": session.spec.model_dump(),
-            "reply": "I could not produce a reliable summary of these rules, so I will not ask for approval. Please restate the details.",
-            "can_deploy": False,
-        }
-
-    return {
-        "session_id": session.session_id,
-        "state": session.state.value,
-        "group_spec": session.spec.model_dump(),
-        "summary": summary,
-        "reply": (
-            f"Let's review {group_name}. "
-            f"It will have {session.spec.max_members} members, "
-            f"each contributing {contribution}. "
-            "Do you approve this configuration?"
-        ),
-        "can_deploy": False,
-    }
+    return await _review_response(session)
 
 
 
 async def process_message(
     message: str,
     session_id: str | None = None,
+    client_state: dict | None = None,
 ) -> dict:
     """Process a message and record the completed exchange exactly once."""
-    result = await _process_message(message, session_id)
+    result = await _process_message(message, session_id, clean_client_state(client_state))
 
     completed_session_id = result.get("session_id")
     if not completed_session_id or not isinstance(result.get("reply"), str):

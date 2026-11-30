@@ -255,3 +255,36 @@ How it is built (`agent/`):
   add it to `TOOL_CATALOG`, `run_tool()` and `applyUiActions()`.
 - Approval, safety tests and deployment are deliberately **not** tools. They
   stay behind the gates in `loop.py` and `tools.py`, and a test enforces this.
+
+### The agent (when `GROQ_API_KEY` is set)
+
+`agent/agent_loop.py` runs one tool-using language-model loop per message. The
+model is given the app guide, a list of what the app **cannot** do, the live
+draft, and the browser's settings (sent as `client_state` with every `/chat`
+call). It acts only by calling tools: `update_stokvel`, `set_theme`,
+`set_colors`, `set_assistant`, `set_voice`, `get_app_state`,
+`list_capabilities`. Every tool validates its input. If someone asks for
+something that is not available, the model says so and offers the nearest thing
+it can do.
+
+Approval, safety tests and deployment are not tools. "Yes, I approve" is
+decided by a deterministic check before the model is called, and tests/deploy
+are buttons. If the model is unreachable, or loops, the app falls back to the
+rule-based pipeline described above. `tests/unit/test_agent_loop.py` scripts the
+model to check all of this without a network.
+
+### Talking to the agent (increment 4)
+
+- **It needs a language model to feel like a normal AI.** Put a free Groq key in `.env`
+  (`GROQ_API_KEY=...`). Without one the app runs in *basic mode* (rules only) and the page
+  says so. `GET /llm/status` tells you which mode you are in.
+- **The assistant speaks first.** The page calls `POST /chat/start`; the model writes the
+  greeting (with a light joke) and asks for the first missing detail.
+- **Colours.** `set_colors` accepts any colour name or `#hex` for background, text and
+  accent. Text that would be unreadable on the chosen background is corrected in the browser.
+- **Approval after "no".** Saying yes again counts only if the rules are unchanged since the
+  summary was last shown (`reviewed_hash`); otherwise the new summary is shown first.
+- **Safety tests without Solana tools.** If `anchor` is not installed, `/sessions/{id}/test`
+  runs `agent/simulation.py`, a Python model of the program's rules plus the common attacks,
+  and the report says `mode: "simulation"`. Install Anchor to run the real on-chain suite.
+  Deploying always needs the real toolchain and now fails with a readable message.

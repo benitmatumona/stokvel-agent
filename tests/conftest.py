@@ -10,6 +10,7 @@ def no_real_llm_calls(monkeypatch):
     monkeypatch.setattr("agent.llm.GROQ_API_KEY", None)
     monkeypatch.setattr("agent.intent_classifier.GROQ_API_KEY", None)
     monkeypatch.setattr("agent.converse.GROQ_API_KEY", None)
+    monkeypatch.setattr("agent.agent_loop.GROQ_API_KEY", None)
 
 
 @pytest.fixture(autouse=True)

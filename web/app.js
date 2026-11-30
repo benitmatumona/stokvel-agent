@@ -22,10 +22,40 @@ const avatar = createAvatar($("avatar"), $("av-mouth"));
 function currentTheme() { return document.documentElement.dataset.theme || "auto"; }
 
 function applyTheme(name) {
+  clearColors();
   if (name === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = name;
   try { name === "auto" ? localStorage.removeItem("stokvel-theme") : localStorage.setItem("stokvel-theme", name); } catch (_) {}
   $("themeBtn").textContent = "Theme: " + name;
+}
+
+/* Custom colours requested by the agent. Only #rrggbb ever reaches here. */
+const HEX6 = /^#[0-9a-f]{6}$/i;
+function rgb(hex) { return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); }
+function lum(hex) { const [r, g, b] = rgb(hex).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }
+function contrast(a, b) { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); }
+function mix(a, b, t) { const [p, q] = [rgb(a), rgb(b)]; return "#" + p.map((v, i) => Math.round(v + (q[i] - v) * t).toString(16).padStart(2, "0")).join(""); }
+function readableOn(bg) { return contrast(bg, "#ffffff") >= contrast(bg, "#000000") ? "#ffffff" : "#000000"; }
+
+function applyColors(c) {
+  const root = document.documentElement;
+  const cur = (name) => getComputedStyle(root).getPropertyValue(name).trim();
+  const bg = HEX6.test(c.background || "") ? c.background : (cur("--bg").match(HEX6) ? cur("--bg") : "#ffffff");
+  let fg = HEX6.test(c.text || "") ? c.text : (cur("--fg").match(HEX6) ? cur("--fg") : readableOn(bg));
+  if (contrast(bg, fg) < 3) fg = readableOn(bg);          // never let text vanish into the background
+  const accent = HEX6.test(c.accent || "") ? c.accent : (cur("--accent").match(HEX6) ? cur("--accent") : fg);
+  const set = (k, v) => root.style.setProperty(k, v);
+  set("--bg", bg); set("--fg", fg); set("--accent", accent); set("--accent-fg", readableOn(accent));
+  set("--card", mix(bg, fg, 0.07)); set("--line", mix(bg, fg, 0.25)); set("--muted", mix(bg, fg, 0.65));
+  set("--accent-soft", mix(bg, accent, 0.25)); set("--user", mix(bg, accent, 0.18));
+  root.style.colorScheme = lum(bg) < 0.4 ? "dark" : "light";
+  $("themeBtn").textContent = "Theme: custom";
+}
+
+function clearColors() {
+  const root = document.documentElement;
+  ["--bg", "--fg", "--accent", "--accent-fg", "--card", "--line", "--muted", "--accent-soft", "--user"].forEach((k) => root.style.removeProperty(k));
+  root.style.colorScheme = "";
 }
 
 function nextTheme() {
@@ -65,6 +95,7 @@ function setToggle(el, on) {
   el.dispatchEvent(new Event("change"));
 }
 
+let newGroup = false;
 function applyUiActions(actions) {
   if (!Array.isArray(actions)) return;
   for (const a of actions.slice(0, 5)) {
@@ -72,6 +103,10 @@ function applyUiActions(actions) {
     if (a.type === "set_theme") {
       const name = a.theme === "next" ? nextTheme() : a.theme;
       if (name === "auto" || THEMES.includes(name)) { applyTheme(name); avatar.smile(); }
+    } else if (a.type === "set_colors") {
+      applyColors(a); avatar.smile();
+    } else if (a.type === "new_group") {
+      newGroup = true;
     } else if (a.type === "set_assistant") {
       if (a.action === "hide") setAvatarVisible(false);
       else if (a.action === "show") { setAvatarVisible(true); avatar.wave(); }
@@ -111,11 +146,15 @@ async function runAction() {
     if (stage === "approved") {
       setNote("Running tests. This can take a few minutes...");
       const r = await action("/test");
+      const rep = r.report || {};
+      const note = rep.mode === "simulation"
+        ? " (I ran them in simulation mode because the Solana tools are not installed here, so this checks the rules, not the on-chain program.)"
+        : "";
       if (r.tests_passed) {
         stage = "tested"; renderStages("tested");
-        addMessage("agent", "All safety tests passed. Shall I deploy it to devnet? Press the Deploy button.");
+        addMessage("agent", "All safety tests passed" + note + ". Press the Deploy to devnet button when you're ready.");
       } else {
-        addMessage("agent", "The safety tests failed, so I will not deploy. Nothing was created.");
+        addMessage("agent", "The safety tests failed, so I will not deploy. Nothing was created." + note + (rep.output ? "\n\n" + String(rep.output).slice(-600) : ""));
       }
     } else if (stage === "tested") {
       setNote("Deploying to devnet...");
@@ -127,7 +166,9 @@ async function runAction() {
     }
     setNote("");
   } catch (err) {
-    setNote(String(err.message || err));
+    const msg = String(err.message || err);
+    addMessage("agent", "That did not work: " + msg);
+    setNote(msg);
   } finally {
     busy = false; $("act").disabled = false; renderActions();
   }
@@ -194,14 +235,44 @@ function renderPreview(spec) {
     : "-";
 }
 
-function resetUi() {
+async function resetUi() {
   sessionId = null;
   els.log.replaceChildren();
   renderStages("none");
   renderPreview({});
   stage = "none";
   $("actions").hidden = true; $("share").hidden = true;
-  addMessage("agent", "Hi! Tell me about the stokvel you want to start: its name, how many members, and how much each pays. You can also ask me how the app works, or ask me to change the theme.");
+  await openConversation();
+}
+
+/* The assistant speaks first: the server writes the greeting. */
+async function openConversation() {
+  avatar.think(true);
+  try {
+    const res = await fetch("/chat/start", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_state: clientState() }),
+    });
+    if (!res.ok) throw new Error("Request failed (" + res.status + ")");
+    const data = await res.json();
+    sessionId = data.session_id;
+    renderStages(data.state);
+    addMessage("agent", data.reply);
+    showBasicModeNote(data.llm === false);
+    avatar.wave();
+    speak(data.reply);
+  } catch (err) {
+    addMessage("agent", "Hi! I'm Stokvel Buddy. I couldn't reach the server just now, but you can still type to me. What would you like to call your stokvel?");
+    setNote(String(err.message || err));
+  } finally {
+    avatar.think(false);
+  }
+}
+
+let llmOn = false;   // when the language model is on, the agent handles every sentence
+function showBasicModeNote(basic) {
+  llmOn = !basic;
+  if (basic) setNote("Basic mode: no language model key is set on the server, so I can only handle simple requests. Add GROQ_API_KEY to talk to me naturally.");
 }
 
 /* ---------- speaking ---------- */
@@ -247,16 +318,26 @@ async function speakInner(text) {
 }
 
 /* ---------- chat ---------- */
+/* Tell the agent what the app currently looks like, so it knows the settings. */
+function clientState() {
+  return {
+    theme: document.documentElement.style.getPropertyValue("--bg") ? "custom" : currentTheme(),
+    voice_replies: !!els.voiceReplies.checked,
+    hands_free: !!els.handsFree.checked,
+    assistant_visible: !$("avatar").hidden,
+  };
+}
+
 async function post(message, withSession) {
   return fetch("/chat", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message, session_id: withSession ? sessionId : null }),
+    body: JSON.stringify({ message, session_id: withSession ? sessionId : null, client_state: clientState() }),
   });
 }
 
 async function send(message) {
   if (busy || !message.trim()) return;
-  const local = runLocalCommand(message);
+  const local = llmOn ? null : runLocalCommand(message);
   if (local) {
     addMessage("user", message); addMessage("agent", local);
     await speak(local);
@@ -276,6 +357,7 @@ async function send(message) {
     const data = await res.json();
     sessionId = data.session_id;
     addMessage("agent", data.reply);
+    newGroup = false;
     applyUiActions(data.ui_actions);
     renderPreview(data.group_spec);
     renderStages(data.state);
@@ -285,6 +367,7 @@ async function send(message) {
     renderActions();
     busy = false; els.send.disabled = false;
     await speak(data.reply);
+    if (newGroup) { newGroup = false; await resetUi(); return; }
     if (els.handsFree.checked && SpeechRecognition) startListening();
   } catch (err) {
     addMessage("agent", "Sorry, something went wrong. Please try again.");
@@ -392,6 +475,6 @@ els.voiceReplies.addEventListener("change", () => { if (!els.voiceReplies.checke
 
 fetch("/voice/config").then((r) => r.json()).then((c) => { serverVoice = !!c.elevenlabs; }).catch(() => {});
 if (!SpeechRecognition) setNote("Voice input needs Chrome or Edge. You can still type.");
-resetUi();
 $("themeBtn").textContent = "Theme: " + currentTheme();
-setTimeout(() => avatar.wave(), 500);
+fetch("/llm/status").then((r) => r.json()).then((c) => showBasicModeNote(!c.llm)).catch(() => {});
+resetUi();

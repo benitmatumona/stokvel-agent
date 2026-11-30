@@ -26,6 +26,9 @@ class AgentSession(BaseModel):
         default_factory=list
     )
     explicit_approval: bool = False
+    # Rules hash of the summary the person last saw. Lets "I approve" count after a
+    # declined review, but only if nothing has changed since they saw it.
+    reviewed_hash: str | None = None
     tests_passed: bool = False
     tests_rules_hash: str | None = None
     test_report: dict | None = None
