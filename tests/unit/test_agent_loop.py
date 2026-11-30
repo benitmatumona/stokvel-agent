@@ -1,6 +1,5 @@
 """The tool-using agent: what the model is told, what its tools may do, fallbacks."""
 import json
-
 import httpx
 import pytest
 
