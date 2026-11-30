@@ -150,8 +150,12 @@ def parse_ui_command(message: str) -> list[dict]:
     if calls:
         return calls
 
-    asks_theme = re.search(r"\b(theme|mode|colou?rs?|appearance)\b", t) or re.search(
-        r"\b(go|switch to|turn on|make it|use)\s+(dark|light|ocean|sunset)\b", t
+    asks_theme = (
+        re.search(r"\b(theme|mode|colou?rs?|appearance)\b", t)
+        or re.search(r"\b(go|switch to|turn on|make it|use)\s+(dark|light|ocean|sunset)\b", t)
+        or re.search(
+            r"\b(make|turn|change|switch|set|paint)\b.*\b(dark|light|ocean|sunset|orange|blue|black|white|warm|sea)\b", t
+        )
     )
     if not asks_theme:
         return []

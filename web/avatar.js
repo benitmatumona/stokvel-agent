@@ -34,7 +34,8 @@ function parseCommand(text) {
 
   const asksTheme =
     /\b(theme|mode|colou?rs?|appearance)\b/.test(t) ||
-    /\b(go|switch to|turn on|make it|use)\s+(dark|light|ocean|sunset)\b/.test(t);
+    /\b(go|switch to|turn on|make it|use)\s+(dark|light|ocean|sunset)\b/.test(t) ||
+    /\b(make|turn|change|switch|set|paint)\b.*\b(dark|light|ocean|sunset|orange|blue|black|white|warm|sea)\b/.test(t);
   if (!asksTheme) return null;
 
   if (/\b(auto|automatic|system|default)\b/.test(t)) return { type: "theme", theme: "auto" };

@@ -194,3 +194,49 @@ async def test_a_number_does_not_become_the_name():
     r = await say("seven")
     assert r["group_spec"]["group_name"] is None
     assert r["group_spec"]["max_members"] is None
+
+
+# ---- after approval the assistant keeps talking and guides the next step ----
+
+@pytest.mark.anyio
+async def test_after_approval_chat_still_works_and_points_to_the_button():
+    r = await say("Create a stokvel called Bennett with 17 members contributing 0.5 SOL")
+    sid = r["session_id"]
+    r = await say("I approve", sid)
+    assert r["state"] == "approved"
+    assert "Run safety tests" in r["reply"]
+
+    for question in ("how do I use it after creating it", "all right can I see the process"):
+        r = await say(question, sid)
+        assert r["state"] == "approved"
+        assert "Run safety tests" in r["reply"], question
+        assert "Got it" not in r["reply"]
+
+    r = await say("can you change the theme", sid)
+    assert r["ui_actions"] == [{"type": "set_theme", "theme": "next"}]
+
+    r = await say("make it 12 members", sid)  # details stay locked
+    assert "locked" in r["reply"]
+    assert r["group_spec"]["max_members"] == 17
+
+
+@pytest.mark.anyio
+async def test_speech_to_text_i_prove_counts_as_approval():
+    r = await say("Create a stokvel called Bennett with 17 members contributing 0.5 SOL")
+    r = await say("I prove", r["session_id"])
+    assert r["state"] == "approved"
+
+
+@pytest.mark.anyio
+async def test_huge_amount_without_unit_is_not_locked_in():
+    r = await say("Call it Bennett with 17 members")
+    r = await say("each must pay 1000", r["session_id"])
+    assert r["group_spec"]["contribution_lamports"] is None
+    assert r["state"] == "drafting"
+    r = await say("1000 SOL", r["session_id"])
+    assert r["group_spec"]["contribution_lamports"] == 1000 * 10**9
+
+
+@pytest.mark.parametrize("text", ["can you make it Orange", "make the theme orange", "turn it blue"])
+def test_colour_words_change_the_theme(text):
+    assert parse_ui_command(text)[0]["tool"] == "set_theme"

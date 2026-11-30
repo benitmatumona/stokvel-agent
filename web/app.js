@@ -279,7 +279,9 @@ async function send(message) {
     applyUiActions(data.ui_actions);
     renderPreview(data.group_spec);
     renderStages(data.state);
-    stage = data.state === "approved" ? "approved" : "none";
+    // Keep the stage (tested / deployed) when the person just chats after approval.
+    if (data.state === "approved") { if (stage === "none") stage = "approved"; }
+    else if (data.state !== "deployed") stage = "none";
     renderActions();
     busy = false; els.send.disabled = false;
     await speak(data.reply);

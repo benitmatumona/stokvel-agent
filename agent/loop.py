@@ -124,7 +124,9 @@ APPROVE_PHRASES = {
     "yes", "yes approve", "approve", "i approve", "approved", "yes i approve",
     "yes please", "yes go ahead", "go ahead", "yeah", "yep",
     "looks good", "yes looks good", "that looks good", "sounds good",
+    "i prove", "yes i prove", "i approved", "yes approved", "approve it",
 }
+MAX_UNCONFIRMED_LAMPORTS = 100 * 1_000_000_000  # 100 SOL
 REJECT_PHRASES = {"no", "no cancel", "cancel", "reject", "nope", "no thanks"}
 
 
@@ -173,6 +175,8 @@ def _draft_summary(session: AgentSession) -> str:
 
 def _next_workflow_prompt(session: AgentSession) -> str:
     """Ask for the next missing detail without modifying the draft."""
+    if _stage_hint(session):
+        return _stage_hint(session)
     missing = missing_information(session)
 
     if not missing:
@@ -199,8 +203,22 @@ def _next_workflow_prompt(session: AgentSession) -> str:
     return "What contribution will each member make, in SOL?"
 
 
+def _stage_hint(session: AgentSession) -> str:
+    """What to do next once the configuration is approved (buttons, not chat)."""
+    if session.state == SessionState.DEPLOYED:
+        return "Your stokvel is live. Share the links and QR code on the page with your members."
+    if session.state == SessionState.APPROVED:
+        if session.tests_passed:
+            return "Next step: press the Deploy to devnet button."
+        return "Next step: press the Run safety tests button."
+    return ""
+
+
 def _nudge(session: AgentSession) -> str:
     """A gentle pointer back to the workflow, appended after side conversation."""
+    hint = _stage_hint(session)
+    if hint:
+        return " " + hint
     if session.state == SessionState.AWAITING_APPROVAL:
         return " Whenever you're ready, say yes to approve, or no to change something."
     if missing_information(session):
@@ -268,21 +286,6 @@ async def _process_message(
     # Handle explicit approval separately from ordinary extraction.
     normalized = normalize_reply(message)
 
-    # Approved configurations are locked.
-    if session.state in (SessionState.APPROVED, SessionState.DEPLOYED):
-        return {
-            "session_id": session.session_id,
-            "state": session.state.value,
-            "group_spec": session.spec.model_dump(),
-            "reply": (
-                "This configuration has already been approved "
-                "and is now locked. Start a new session to create "
-                "a different configuration."
-            ),
-            "can_deploy": False,
-        }
-
-
     if session.state == SessionState.AWAITING_APPROVAL:
         if normalized in APPROVE_PHRASES:
             session.state = SessionState.APPROVED
@@ -294,7 +297,8 @@ async def _process_message(
                 "state": session.state.value,
                 "reply": (
                     "Configuration approved. "
-                    "No blockchain transaction has been executed."
+                    "No blockchain transaction has been executed. "
+                    "Next step: press the Run safety tests button."
                 ),
                 "can_deploy": False,
             }
@@ -334,6 +338,25 @@ async def _process_message(
         intent = fallback_intent(message)
     else:
         intent = intent_result.intent
+
+    # Approved configurations are locked: details cannot change, but the
+    # assistant still answers questions and guides the next step.
+    if (
+        session.state in (SessionState.APPROVED, SessionState.DEPLOYED)
+        and intent in (IntentType.UPDATE_STOKVEL, IntentType.UNKNOWN)
+    ):
+        return {
+            "session_id": session.session_id,
+            "state": session.state.value,
+            "group_spec": session.spec.model_dump(),
+            "reply": (
+                "This configuration is approved and locked, so its details "
+                "can't change. Start a new group to make a different one. "
+                + _stage_hint(session)
+            ).strip(),
+            "ui_actions": [],
+            "can_deploy": False,
+        }
 
     conversation_reply = None
     ui_actions: list[dict] = []
@@ -441,6 +464,33 @@ async def _process_message(
         }
 
     currency_note = _currency_note(message, session)
+
+    # A bare "1000" is far more likely rand or dollars than 1,000 SOL.
+    # Never lock in a huge amount the person did not clearly say in SOL.
+    new_amount = updated_spec.contribution_lamports
+    if (
+        new_amount is not None
+        and new_amount != session.spec.contribution_lamports
+        and new_amount > MAX_UNCONFIRMED_LAMPORTS
+        and not re.search(r"\bsol\b", message, re.IGNORECASE)
+    ):
+        updated_spec = updated_spec.model_copy(update={"contribution_lamports": None})
+        session.spec = updated_spec
+        save_session(session)
+        return {
+            "session_id": session.session_id,
+            "state": session.state.value,
+            "group_spec": session.spec.model_dump(),
+            "reply": (
+                f"{new_amount / 1_000_000_000:,.0f} is a very large amount of SOL "
+                "per member. Amounts here are in SOL, not rand or dollars. "
+                "If you mean SOL, say it with the unit, for example "
+                "\"1000 SOL\". Otherwise tell me a smaller SOL amount, like 0.5 SOL."
+            ),
+            "missing_information": missing_information(session),
+            "ui_actions": [],
+            "can_deploy": False,
+        }
 
     # Nothing usable was extracted: this was talk, not form data. Answer it
     # like a conversation instead of pretending we captured something.
