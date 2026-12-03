@@ -9,6 +9,7 @@ If no model is reachable, run_agent_turn() returns None and loop.py falls back
 to the rule-based pipeline, so the app keeps working.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -22,7 +23,7 @@ from agent.config import GROQ_API_KEY, GROQ_MODEL, GROQ_URL, MIN_REPLY_TOKENS, R
 from agent.session import AgentSession, SessionState
 from agent.spec import GroupSpec
 from agent.store import save_session
-from agent.toolkit import run_tool
+from agent.toolkit import EFFECTS, INTENSITIES, SPEEDS, run_tool
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,10 @@ NEW GROUP REQUESTS
   not convert or guess: say that is not available yet and ask for SOL. A very
   large SOL amount must be confirmed by the person before you pass
   confirm_large_amount=true.
+- Animation: the theme has an animated background. Use set_animation for anything
+  about animation, motion, particles, snow, rain, stars, fire or embers, waves,
+  aurora or bubbles, including making it faster, slower, stronger, softer, paused
+  or off. Presets set their own default animation; the live state shows the current one.
 - Colours: use set_colors for any colour request (any colour name or hex works, for
   example black background with orange text). Use set_theme for the presets.
 - You can NEVER approve, run safety tests or deploy. Tell the person to say
@@ -167,6 +172,16 @@ TOOLS = [
         ["action"],
     ),
     _fn(
+        "set_animation",
+        "Control the animated background of the app: choose an effect (embers, stars, rain, snow, aurora, waves, bubbles, or none), change its speed or intensity, or pause/resume it. Use it for any request about animation, particles, motion or effects.",
+        {
+            "effect": {"type": "string", "enum": ["none", "embers", "stars", "rain", "snow", "aurora", "waves", "bubbles"]},
+            "speed": {"type": "string", "enum": ["slow", "normal", "fast"]},
+            "intensity": {"type": "string", "enum": ["low", "medium", "high"]},
+            "paused": {"type": "boolean"},
+        },
+    ),
+    _fn(
         "set_voice",
         "Turn spoken replies or hands-free listening on or off.",
         {"voice_replies": {"type": "boolean"}, "hands_free": {"type": "boolean"}},
@@ -186,10 +201,25 @@ def clean_client_state(raw) -> dict:
     theme = raw.get("theme")
     if isinstance(theme, str) and re.fullmatch(r"[a-z]{1,20}", theme):
         out["theme"] = theme
+    anim = raw.get("animation")
+    if isinstance(anim, dict):
+        clean_anim = {}
+        for key, allowed in (("effect", EFFECTS), ("speed", SPEEDS), ("intensity", INTENSITIES)):
+            if anim.get(key) in allowed:
+                clean_anim[key] = anim[key]
+        if isinstance(anim.get("paused"), bool):
+            clean_anim["paused"] = anim["paused"]
+        out["animation"] = clean_anim
     for key in ("voice_replies", "hands_free", "assistant_visible"):
         if isinstance(raw.get(key), bool):
             out[key] = raw[key]
     return out
+
+
+def _sol_text(lamports: int) -> str:
+    """Plain decimal SOL text, never scientific notation (0.0000001, 1000000)."""
+    text = format(Decimal(lamports) / LAMPORTS_PER_SOL, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def _missing(spec: GroupSpec) -> list[str]:
@@ -227,7 +257,7 @@ def app_state(session: AgentSession, client_state: dict) -> dict:
             "group_name": spec.group_name,
             "max_members": spec.max_members,
             "contribution_sol": (
-                spec.contribution_lamports / LAMPORTS_PER_SOL
+                _sol_text(spec.contribution_lamports)
                 if spec.contribution_lamports is not None else None
             ),
         },
@@ -248,6 +278,8 @@ class _Turn:
         self.client_state = client_state
         self.ui_actions: list[dict] = []
         self.updated_details = False
+        self.did_something = False          # any tool succeeded: never fall back after this
+        self.confirmations: list[str] = []  # what the tools said, for a reply if the model goes quiet
 
 
 def _tool_update_stokvel(turn: _Turn, args: dict) -> dict:
@@ -304,6 +336,8 @@ def _tool_update_stokvel(turn: _Turn, args: dict) -> dict:
         session.explicit_approval = False
     save_session(session)
     turn.updated_details = True
+    turn.did_something = True
+    turn.confirmations.append("Got it, I've saved that.")
     return {"ok": True, **app_state(session, turn.client_state)}
 
 
@@ -322,13 +356,17 @@ def execute_tool(turn: _Turn, name: str, args) -> dict:
             return {"ok": False, "error": "locked",
                     "message": "This group is approved. Press New group at the bottom of the page to start another."}
         turn.ui_actions.append({"type": "new_group"})
+        turn.did_something = True
+        turn.confirmations.append("Starting a fresh group.")
         return {"ok": True, "message": "Starting a fresh group."}
-    if name in ("set_theme", "set_colors", "set_assistant", "set_voice"):
+    if name in ("set_theme", "set_colors", "set_assistant", "set_voice", "set_animation"):
         outcome = run_tool(name, args)
         if outcome is None:
             return {"ok": False, "error": "invalid_arguments",
                     "message": "That value is not allowed. Use the options in the tool description."}
         turn.ui_actions.append(outcome[0])
+        turn.did_something = True
+        turn.confirmations.append(outcome[1])
         return {"ok": True, "message": outcome[1]}
     return {"ok": False, "error": "unknown_tool",
             "message": "No such tool. Tell the person this is not something the app can do."}
@@ -336,30 +374,51 @@ def execute_tool(turn: _Turn, name: str, args) -> dict:
 
 # ---------------------------------------------------------------- model ----
 
-async def _chat(messages: list[dict]) -> dict | None:
-    """One call to the model. Returns the assistant message, or None on failure."""
-    try:
-        async with httpx.AsyncClient(timeout=25) as client:
-            response = await client.post(
-                GROQ_URL,
-                headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
-                json={
-                    "model": GROQ_MODEL,
-                    "temperature": 0.6,
-                    "max_tokens": MIN_REPLY_TOKENS,
-                    **REASONING_PARAMS,
-                    "messages": messages,
-                    "tools": TOOLS,
-                    "tool_choice": "auto",
-                },
-            )
+async def _chat(messages: list[dict], attempts: int = 3) -> dict | None:
+    """One call to the model, retried on rate limits and brief outages.
+
+    Returns the assistant message, or None if every attempt failed.
+    """
+    payload = {
+        "model": GROQ_MODEL,
+        "temperature": 0.6,
+        "max_tokens": MIN_REPLY_TOKENS,
+        **REASONING_PARAMS,
+        "messages": messages,
+        "tools": TOOLS,
+        "tool_choice": "auto",
+    }
+    headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
+    for attempt in range(attempts):
+        wait = 0.6
+        try:
+            async with httpx.AsyncClient(timeout=25) as client:
+                response = await client.post(GROQ_URL, headers=headers, json=payload)
+            if response.status_code == 429:
+                try:
+                    wait = min(float(response.headers.get("retry-after", "2")), 4.0)
+                except ValueError:
+                    wait = 2.0
+                raise httpx.HTTPStatusError("rate limited", request=response.request, response=response)
+            if response.status_code >= 500 or (
+                response.status_code == 400 and "tool_use_failed" in response.text
+            ):
+                raise httpx.HTTPStatusError("retryable", request=response.request, response=response)
             response.raise_for_status()
-        return response.json()["choices"][0]["message"]
-    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
-        body = getattr(getattr(exc, "response", None), "text", "")[:300]
-        logger.warning("Agent model call failed (%s) %s. Using rule-based fallback.", type(exc).__name__, body)
-        LAST_ERROR["message"] = f"{type(exc).__name__} {body}".strip()
-        return None
+            LAST_ERROR.clear()
+            return response.json()["choices"][0]["message"]
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            body = getattr(getattr(exc, "response", None), "text", "")[:300]
+            logger.warning("Agent model call %d/%d failed (%s) %s", attempt + 1, attempts, type(exc).__name__, body)
+            LAST_ERROR["message"] = f"{type(exc).__name__} {body}".strip()
+            retryable = isinstance(exc, (httpx.TimeoutException, httpx.TransportError)) or (
+                isinstance(exc, httpx.HTTPStatusError)
+            )
+            if attempt + 1 < attempts and retryable:
+                await asyncio.sleep(wait)
+                continue
+            return None
+    return None
 
 
 def llm_available() -> bool:
@@ -391,21 +450,34 @@ async def run_agent_turn(
             messages.append({"role": item["role"], "content": item["content"]})
     messages.append({"role": "user", "content": message})
 
+    def finish(text: str) -> dict:
+        return {
+            "reply": text[:1200],
+            "ui_actions": turn.ui_actions,
+            "updated_details": turn.updated_details,
+        }
+
+    def after_tools() -> dict | None:
+        """The model went quiet after the tools had already worked: say what happened.
+
+        Never return None here, or the rule-based fallback would run on a message
+        the tools already handled and wrongly say it did not catch anything.
+        """
+        if not turn.did_something:
+            return None
+        return finish(" ".join(dict.fromkeys(turn.confirmations)))
+
     for _ in range(MAX_ROUNDS):
         reply = await _chat(messages)
         if reply is None:
-            return None
+            return after_tools()
 
         calls = reply.get("tool_calls") or []
         if not calls:
             text = (reply.get("content") or "").strip()
-            if not text:
-                return None
-            return {
-                "reply": text[:1200],
-                "ui_actions": turn.ui_actions,
-                "updated_details": turn.updated_details,
-            }
+            if text:
+                return finish(text)
+            return after_tools()
 
         messages.append({
             "role": "assistant",
@@ -425,7 +497,7 @@ async def run_agent_turn(
                 "content": json.dumps(result),
             })
 
-    return None  # too many tool rounds: fall back rather than guess
+    return after_tools()  # too many tool rounds: report what was done, or fall back
 
 
 async def greet(session: AgentSession, client_state: dict | None = None) -> str:

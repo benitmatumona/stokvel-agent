@@ -18,6 +18,8 @@ let stage = "none"; // none | approved | tested | deployed
 
 /* ---------- assistant avatar and interface commands ---------- */
 const avatar = createAvatar($("avatar"), $("av-mouth"));
+const fx = createFx($("fx"));
+fx.followTheme(document.documentElement.dataset.theme || "auto");
 
 function currentTheme() { return document.documentElement.dataset.theme || "auto"; }
 
@@ -27,6 +29,7 @@ function applyTheme(name) {
   else document.documentElement.dataset.theme = name;
   try { name === "auto" ? localStorage.removeItem("stokvel-theme") : localStorage.setItem("stokvel-theme", name); } catch (_) {}
   $("themeBtn").textContent = "Theme: " + name;
+  fx.followTheme(name);
 }
 
 /* Custom colours requested by the agent. Only #rrggbb ever reaches here. */
@@ -105,6 +108,8 @@ function applyUiActions(actions) {
       if (name === "auto" || THEMES.includes(name)) { applyTheme(name); avatar.smile(); }
     } else if (a.type === "set_colors") {
       applyColors(a); avatar.smile();
+    } else if (a.type === "set_animation") {
+      fx.apply(a, true); avatar.smile();
     } else if (a.type === "new_group") {
       newGroup = true;
     } else if (a.type === "set_assistant") {
@@ -436,6 +441,7 @@ function clientState() {
     voice_replies: !!els.voiceReplies.checked,
     hands_free: !!els.handsFree.checked,
     assistant_visible: !$("avatar").hidden,
+    animation: fx.get(),
   };
 }
 

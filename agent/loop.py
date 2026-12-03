@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
+from agent.config import GROQ_API_KEY
 from agent.agent_loop import clean_client_state, run_agent_turn
 from agent.app_guide import offline_answer
 from agent.converse import answer_question
@@ -626,7 +627,11 @@ async def _process_message(
             currency_note
             or answer
             or offline_answer(message)
-            or "Sorry, I didn't catch a detail I can use there. "
+            or (
+                "My AI brain didn't answer that one, so please say it again in a moment. "
+                if GROQ_API_KEY
+                else "Sorry, I didn't catch a detail I can use there. "
+            )
         )
         if not reply.endswith(" "):
             reply += " "

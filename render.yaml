@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: stokvel-agent-phase
+    runtime: python
+    buildCommand: pip install -r requirements-agent.txt && yarn install --frozen-lockfile
+    startCommand: uvicorn agent.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: SOLANA_KEYPAIR_JSON
+        sync: false
+      - key: ANCHOR_PROVIDER_URL
+        value: https://api.devnet.solana.com

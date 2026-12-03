@@ -13,6 +13,12 @@ import re
 
 THEMES = ("light", "dark", "ocean", "sunset", "auto")
 GESTURES = ("wave", "smile")
+EFFECTS = ("none", "embers", "stars", "rain", "snow", "aurora", "waves", "bubbles")
+EFFECT_ALIASES = {"fire": "embers", "sparks": "embers", "sparkles": "stars", "starry": "stars",
+                  "bubble": "bubbles", "ocean": "waves", "wave": "waves", "northern lights": "aurora",
+                  "off": "none", "stop": "none", "star": "stars", "ember": "embers"}
+SPEEDS = ("slow", "normal", "fast")
+INTENSITIES = ("low", "medium", "high")
 
 COLOR_NAMES = {
     "black": "#000000", "white": "#ffffff", "grey": "#808080", "gray": "#808080",
@@ -59,6 +65,15 @@ TOOL_CATALOG = {
     "set_assistant": {
         "description": "Show or hide the animated assistant, or make it wave or smile.",
         "args": {"action": "one of show, hide, wave, smile"},
+    },
+    "set_animation": {
+        "description": "Control the animated background: pick an effect, change its speed or amount, or pause/resume it.",
+        "args": {
+            "effect": "optional, one of none, embers, stars, rain, snow, aurora, waves, bubbles",
+            "speed": "optional, one of slow, normal, fast",
+            "intensity": "optional, one of low, medium, high (how many particles / how strong)",
+            "paused": "optional boolean, true freezes the animation, false resumes it",
+        },
     },
     "set_voice": {
         "description": "Turn spoken replies or hands-free listening on or off.",
@@ -133,6 +148,30 @@ def run_tool(name: str, args: dict | None) -> tuple[dict, str] | None:
             return {"type": "set_assistant", "action": action}, replies[action]
         return None
 
+    if name == "set_animation":
+        action = {"type": "set_animation"}
+        raw = str(args.get("effect", "")).lower().strip()
+        effect = EFFECT_ALIASES.get(raw, raw)
+        if effect in EFFECTS:
+            action["effect"] = effect
+        speed = str(args.get("speed", "")).lower().strip()
+        if speed in SPEEDS:
+            action["speed"] = speed
+        amount = str(args.get("intensity", "")).lower().strip()
+        if amount in INTENSITIES:
+            action["intensity"] = amount
+        if isinstance(args.get("paused"), bool):
+            action["paused"] = args["paused"]
+        if len(action) == 1:
+            return None
+        if action.get("effect") == "none":
+            return action, "Done. The background animation is off."
+        if action.get("paused") is True:
+            return action, "Done. I've paused the animation."
+        if "effect" in action:
+            return action, f"Done. The background is now {action['effect']}."
+        return action, "Done. I've adjusted the animation."
+
     if name == "set_voice":
         action = {"type": "set_voice"}
         said = []
@@ -171,6 +210,45 @@ def _words(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z\s]", " ", text.lower())).strip()
 
 
+_FX_WORDS = "|".join(sorted(
+    [a for a in EFFECT_ALIASES if a not in ("off", "stop")] + [e for e in EFFECTS if e != "none"], key=len, reverse=True))
+
+
+def _parse_animation(t: str) -> dict:
+    """Animation requests like "faster animation", "stop the animation", "make it snow".
+
+    A bare effect word only counts in a very short sentence, so a stokvel called
+    "Snow Savers" is never mistaken for a command.
+    """
+    words = t.split()
+    if len(words) > 14:
+        return {}
+    mentions = re.search(r"\b(animation|animated|animations|effects?|particles?|background)\b", t)
+    fx = re.search(rf"\b({_FX_WORDS})\b", t)
+    short_ask = fx and len(words) <= 5 and re.search(r"\b(make|let|add|show|give|please|switch|use|turn)\b", t)
+    if not (mentions or short_ask):
+        return {}
+    args: dict = {}
+    if re.search(r"\b(pause|freeze|hold)\b", t):
+        args["paused"] = True
+    elif re.search(r"\b(resume|unpause|play|continue|unfreeze)\b", t):
+        args["paused"] = False
+    elif mentions and re.search(r"\b(stop|off|disable|no|remove|without)\b", t):
+        args["effect"] = "none"
+    if fx and "effect" not in args and "paused" not in args:
+        args["effect"] = fx.group(1)
+    if re.search(r"\b(faster|fast|quicker|speed up)\b", t):
+        args["speed"] = "fast"
+    elif re.search(r"\b(slower|slow|calmer|calm|gentle)\b", t):
+        args["speed"] = "slow"
+    if re.search(r"\b(more|stronger|intense|heavier|lots)\b", t):
+        args["intensity"] = "high"
+    elif re.search(r"\b(less|fewer|lighter|subtle|softer)\b", t):
+        args["intensity"] = "low"
+    # "change the background to black" is a colour request, not an animation one.
+    return args if (args and (fx or re.search(r"\b(animation|animated|animations|effects?|particles?)\b", t))) else {}
+
+
 def parse_ui_command(message: str) -> list[dict]:
     """Turn a short sentence into tool requests, or [] if it is not a command.
 
@@ -178,7 +256,12 @@ def parse_ui_command(message: str) -> list[dict]:
     so "dark horse stokvel for twelve people" still reaches the stokvel form.
     """
     t = _words(message)
-    if not t or len(t.split()) > 12:
+    if not t:
+        return []
+    anim = _parse_animation(t)
+    if anim:
+        return [{"tool": "set_animation", "args": anim}]
+    if len(t.split()) > 12:
         return []
 
     people = r"(avatar|face|character|assistant|yourself)"

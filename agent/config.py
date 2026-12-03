@@ -21,7 +21,7 @@ ELEVENLABS_URL = "https://api.elevenlabs.io/v1/text-to-speech"
 
 TEST_MODE = os.getenv("STOKVEL_TEST_MODE", "0") == "1"
 ANCHOR_TEST_COMMAND = os.getenv("ANCHOR_TEST_COMMAND", "anchor test")
-DEPLOY_COMMAND = os.getenv("DEPLOY_COMMAND", "yarn -s ts-node scripts/deploy_group.ts")
+DEPLOY_COMMAND = os.getenv("DEPLOY_COMMAND", "node scripts/deploy_group.mjs")
 
 # Optional persistence. Without both values, sessions live in memory only.
 SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").rstrip("/")

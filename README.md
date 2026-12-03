@@ -2,6 +2,11 @@
 
 A completed first-phase Anchor program for a **rotating savings stokvel** on Solana.
 
+**Try it**
+
+- Live app (Render): https://stokvel-agent-phase.onrender.com/
+- Demo video: https://drive.google.com/drive/folders/18W4pJbIzfgJ-9nELlrrOj9S-hdPgM7WS
+
 > **Development scope:** this release uses native SOL on Solana Localnet/Devnet. It is a learning and hackathon prototype, not audited financial software. Do not use real funds.
 
 A voice-driven agent that drafts a rotating-savings group (stokvel), waits for explicit approval, runs attack tests, deploys it to Solana **devnet**, records a hash of the agreed rules on-chain, and returns a shareable summary, links and QR code.
@@ -30,6 +35,24 @@ uvicorn agent.main:app --reload --port 8000        # open http://localhost:8000
 ```
 
 Real devnet flow: `solana config set --url devnet && solana airdrop 2 && ./scripts/prepare.sh && anchor build && anchor deploy --provider.cluster devnet`, then set `ANCHOR_PROVIDER_URL=https://api.devnet.solana.com` and `ANCHOR_WALLET=~/.config/solana/id.json` before starting uvicorn. Set `STOKVEL_TEST_MODE=1` to record tool calls instead of running them.
+
+### Deploying to devnet from the app (and on Render)
+
+The **Deploy to devnet** button runs `node scripts/deploy_group.mjs`. It needs only the Node libraries
+(`yarn install`), not Anchor or ts-node. Set up once:
+
+1. **Build command on Render:** `pip install -r requirements-agent.txt && yarn install --frozen-lockfile` (see `render.yaml`).
+2. **Deploy the program to devnet once** (from a machine with Solana + Anchor): `solana config set --url devnet && solana airdrop 2 && ./scripts/prepare.sh && anchor build && anchor deploy --provider.cluster devnet`.
+3. **Wallet secret on Render:** create a devnet wallet (`solana-keygen new --outfile devnet.json`), fund it (`solana airdrop 2 <address> --url devnet` or https://faucet.solana.com), then set the environment variable `SOLANA_KEYPAIR_JSON` to the file's contents (a JSON array of 64 numbers). Use a throwaway devnet wallet only.
+4. Optional: `ANCHOR_PROVIDER_URL` (default `https://api.devnet.solana.com`), `STOKVEL_PROGRAM_ID` (default is the ID in `Anchor.toml`).
+
+If something is missing the button tells you exactly what (libraries not installed, program not on devnet, wallet empty).
+
+### Animated themes
+
+Each theme has an animated backdrop (dark: stars, ocean: waves, sunset: embers, light: bubbles). The assistant controls it with the
+`set_animation` tool: say "make it snow", "faster animation", "more embers", "pause the animation" or "turn the animation off".
+Effects: embers, stars, rain, snow, aurora, waves, bubbles, none. It respects reduced-motion settings and pauses in hidden tabs.
 
 Optional persistence: run `db/schema.sql` in Supabase, then set `SUPABASE_URL` and `SUPABASE_KEY` (service-role key, server side only).
 

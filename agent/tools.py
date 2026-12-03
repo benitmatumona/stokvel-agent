@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 
@@ -9,6 +10,16 @@ from agent.simulation import run_simulation
 # Test mode: tool calls are recorded instead of executed, so automated
 # tests can never run a validator or touch a network.
 RECORDED_CALLS: list[dict] = []
+
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _clean_error(text: str) -> str:
+    """The useful tail of a tool's error output, without library noise."""
+    lines = [ln.strip() for ln in (text or "").splitlines()
+             if ln.strip() and "Failed to load bindings" not in ln]
+    return " ".join(lines)[-500:] or "the deploy command gave no details"
 
 
 class GateError(Exception):
@@ -110,6 +121,13 @@ def deploy_group(session: AgentSession) -> dict:
                 f"Deploying needs '{missing}', which is not installed on the server. "
                 "Install Node/Yarn and the Solana tools (see the README), then try again."
             )
+        if "deploy_group.mjs" in config.DEPLOY_COMMAND and not os.path.exists(
+            os.path.join(_ROOT, "node_modules", "@solana", "web3.js")
+        ):
+            raise RuntimeError(
+                "The Solana libraries are not installed on the server. Run `yarn install` in the "
+                "project folder (on Render, add it to the build command), then try again."
+            )
         try:
             proc = subprocess.run(
                 config.DEPLOY_COMMAND.split() + [
@@ -118,14 +136,14 @@ def deploy_group(session: AgentSession) -> dict:
                     str(spec.max_members),
                     spec.rules_hash(),
                 ],
-                capture_output=True, text=True, timeout=180,
+                capture_output=True, text=True, timeout=180, cwd=_ROOT, env=os.environ.copy(),
             )
         except subprocess.TimeoutExpired:
             raise RuntimeError("Deploy timed out after 3 minutes. Nothing was recorded.")
         except OSError as exc:
             raise RuntimeError(f"Could not start the deploy command: {exc}")
         if proc.returncode != 0:
-            raise RuntimeError(f"Deploy failed: {proc.stderr[-500:]}")
+            raise RuntimeError(f"Deploy failed: {_clean_error(proc.stderr or proc.stdout)}")
         try:
             result = {**call, **json.loads(proc.stdout.strip().splitlines()[-1]), "mode": "devnet"}
         except (ValueError, IndexError):

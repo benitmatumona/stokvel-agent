@@ -31,6 +31,9 @@ Things the assistant can do when asked:
 - Answer questions about the app and about stokvels.
 - Show what has been entered so far ("what have I entered?").
 - Change the theme: light, dark, ocean, sunset, or auto (follows the device).
+- Change the animated background: embers (fire), stars, rain, snow, aurora, waves,
+  bubbles or none, and make it faster, slower, stronger, softer, paused or off.
+  Each theme starts with its own animation (dark stars, ocean waves, sunset embers).
 - Show or hide the animated assistant, make it wave or smile.
 - Turn voice replies or hands-free listening on or off.
 
@@ -52,7 +55,7 @@ Things this app can NOT do (say so plainly, then offer the closest thing it can 
 - Groups smaller than 2 or larger than 20 members.
 - Dates, penalties, reminders or payment schedules.
 - Send, receive or hold money, or connect a wallet, inside the chat.
-- Change fonts, layout, language or the avatar's look. Only colours, the theme, and showing or hiding the assistant can change.
+- Change fonts, layout, language or the avatar's look. Only colours, the theme, the background animation, and showing or hiding the assistant can change.
 - Approve, run the safety tests or deploy by itself. Only the person can, by saying "yes I approve" and pressing the buttons.
 - Anything outside this app (emails, web searches, other apps).
 """.strip()

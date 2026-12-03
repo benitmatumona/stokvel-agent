@@ -8,6 +8,7 @@
   <script>try { var t = localStorage.getItem("stokvel-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>
+  <canvas id="fx" class="fx" aria-hidden="true" hidden></canvas>
   <main class="app">
     <header>
       <h1>Stokvel by Voice</h1>
@@ -90,6 +91,7 @@
     </svg>
   </button>
   <script src="/avatar.js" defer></script>
+  <script src="/fx.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

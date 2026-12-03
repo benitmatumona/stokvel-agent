@@ -73,6 +73,13 @@ code { word-break: break-all; font-size: .8rem; }
 }
 body { transition: background .3s, color .3s; }
 
+/* animated backdrop: sits behind the page, never blocks taps */
+.fx { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+.app { position: relative; z-index: 1; }
+@supports (background: color-mix(in srgb, red 50%, transparent)) {
+  .card { background: color-mix(in srgb, var(--card) 82%, transparent); }
+}
+
 /* ---------- assistant avatar ---------- */
 button.avatar {
   position: fixed; z-index: 20; width: 128px; aspect-ratio: 150 / 180; padding: 0; border: 0;
