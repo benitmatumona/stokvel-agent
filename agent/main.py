@@ -248,3 +248,11 @@ def qr(session_id: str, url: str):
 # Mounted last so it never shadows the API routes above.
 if WEB_DIR.is_dir():
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+
+    @app.middleware("http")
+    async def no_stale_pages(request, call_next):
+        """Always revalidate the page and its scripts so an update shows up straight away."""
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.endswith((".js", ".css", ".html")):
+            response.headers["Cache-Control"] = "no-cache"
+        return response

@@ -48,7 +48,7 @@ function createFx(canvas) {
     seed();
   }
   function count() {
-    const base = { embers: 40, stars: 70, rain: 90, snow: 70, bubbles: 28, aurora: 0, waves: 0, none: 0 }[state.effect] || 0;
+    const base = { embers: 40, stars: 110, rain: 90, snow: 70, bubbles: 28, aurora: 0, waves: 0, none: 0 }[state.effect] || 0;
     return Math.round(base * FX_AMOUNTS[state.intensity] * Math.min(1.5, (w * h) / 600000 + 0.4));
   }
   function spawn(first) {
@@ -76,8 +76,8 @@ function createFx(canvas) {
         ctx.fillStyle = rgba("#ff8a3d", a); glow(p.x, p.y, 1.5 + p.s * 2.5, "#ff8a3d", a);
       } else if (e === "stars") {
         const a = 0.25 + 0.6 * Math.abs(Math.sin(t * (0.6 + p.s) + p.ph));
-        ctx.fillStyle = rgba(dark ? "#ffffff" : accent, a * (dark ? 0.9 : 0.6));
-        ctx.beginPath(); ctx.arc(p.x, p.y, 0.7 + p.s * 1.4, 0, 6.283); ctx.fill();
+        ctx.fillStyle = rgba(dark ? "#ffffff" : accent, Math.min(1, a * (dark ? 1 : 1.2)));
+        ctx.beginPath(); ctx.arc(p.x, p.y, 1.2 + p.s * 2.2, 0, 6.283); ctx.fill();
       } else if (e === "rain") {
         p.y += (500 + p.s * 400) * dt * k; p.x -= 40 * dt * k;
         ctx.strokeStyle = rgba(accent, 0.35); ctx.lineWidth = 1;
@@ -106,7 +106,7 @@ function createFx(canvas) {
       const base = h - 40 - i * 26 * amt, amp = (10 + i * 5) * amt;
       for (let x = 0; x <= w; x += 12) ctx.lineTo(x, base + Math.sin(x / (120 + i * 60) + t * (1 + i * 0.4)) * amp);
       ctx.lineTo(w, h); ctx.closePath();
-      ctx.fillStyle = rgba(accent, 0.1 + 0.05 * i); ctx.fill();
+      ctx.fillStyle = rgba(accent, 0.16 + 0.08 * i); ctx.fill();
     }
   }
   function aurora() {
